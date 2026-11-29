@@ -1,0 +1,1927 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SpendPulse // 极速记账</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Microsoft YaHei', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            bgBase: '#0b0e14',
+            bgCard: '#131823',
+            neonCyan: '#00f0ff',
+            neonGreen: '#00ff9d',
+            neonAmber: '#ffb800',
+            neonRed: '#ff3b5c',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* 隐藏横向滚动条 */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* 深色日期选择器图标适配 */
+    input[type="date"]::-webkit-calendar-picker-indicator {
+      filter: invert(0.85) sepia(0.2) saturate(2) hue-rotate(155deg);
+      cursor: pointer;
+    }
+
+    /* 霓虹微光效果 */
+    .glow-cyan {
+      box-shadow: 0 0 22px -4px rgba(0, 240, 255, 0.4);
+    }
+    .glow-green {
+      box-shadow: 0 0 22px -4px rgba(0, 255, 157, 0.35);
+    }
+    .glow-red {
+      box-shadow: 0 0 22px -4px rgba(255, 59, 92, 0.45);
+    }
+
+    /* 按钮提交反馈动画 */
+    @keyframes quickPulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(0.96); }
+      100% { transform: scale(1); }
+    }
+    .animate-quick-pulse {
+      animation: quickPulse 0.18s ease-out;
+    }
+  </style>
+</head>
+<body class="bg-[#0b0e14] text-slate-100 font-sans antialiased selection:bg-[#00f0ff]/30 selection:text-[#00f0ff] min-h-screen pb-24">
+
+  <!-- 顶部氛围环境光 -->
+  <div class="fixed inset-x-0 top-0 h-72 pointer-events-none overflow-hidden -z-10">
+    <div class="absolute -top-28 left-1/2 -translate-x-1/2 w-[540px] h-60 bg-[#00f0ff]/10 blur-[110px] rounded-full"></div>
+  </div>
+
+  <!-- 主容器：手机端全宽，桌面端单栏居中 -->
+  <div class="w-full max-w-lg mx-auto px-4 pt-4 sm:pt-6 space-y-4">
+
+    <!-- 顶部紧凑导航栏：SpendPulse Logo + 账期切换 + 设置 -->
+    <header class="flex items-center justify-between gap-2">
+      <!-- 品牌标识 + 云端同步状态徽章 -->
+      <div class="flex items-center gap-2 shrink-0">
+        <div class="w-8 h-8 rounded-xl bg-[#131823] border border-[#00f0ff]/40 flex items-center justify-center glow-cyan">
+          <svg class="w-4 h-4 text-[#00f0ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+        </div>
+        <div class="flex flex-col">
+          <span class="text-sm sm:text-base font-bold tracking-tight text-white leading-tight">
+            Spend<span class="text-[#00f0ff]">Pulse</span>
+          </span>
+          <button
+            id="cloudSyncBadge"
+            type="button"
+            title="点击管理 Google Sheets 云端备份"
+            class="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-[#00f0ff] transition text-left"
+          >
+            <svg id="cloudSyncIcon" class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
+            </svg>
+            <span id="cloudSyncLabel">仅本地</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 账期切换与设置按钮 -->
+      <div class="flex items-center gap-1.5">
+        <button
+          id="backToCurrentBtn"
+          type="button"
+          class="hidden px-2 py-1.5 rounded-lg bg-[#00f0ff]/15 border border-[#00f0ff]/40 text-[#00f0ff] text-[11px] font-semibold hover:bg-[#00f0ff]/25 transition active:scale-95"
+        >
+          回本期
+        </button>
+
+        <div class="flex items-center bg-[#131823] border border-slate-800/90 rounded-xl p-0.5">
+          <button
+            id="prevCycleBtn"
+            type="button"
+            aria-label="上一账期"
+            class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#00f0ff] hover:bg-slate-800/70 transition active:scale-90"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <span id="cycleRangeText" class="px-2 font-mono text-[11px] sm:text-xs font-semibold text-slate-200 tracking-tight whitespace-nowrap">
+            11/16 - 12/15
+          </span>
+          <button
+            id="nextCycleBtn"
+            type="button"
+            aria-label="下一账期"
+            class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#00f0ff] hover:bg-slate-800/70 transition active:scale-90"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+
+        <button
+          id="openSettingsBtn"
+          type="button"
+          aria-label="预算与固定开支设置"
+          class="w-8 h-8 rounded-xl bg-[#131823] border border-slate-800/90 hover:border-[#00f0ff]/50 flex items-center justify-center text-slate-300 hover:text-[#00f0ff] transition active:scale-95"
+        >
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 1. 核心数据仪表盘（还能花多少 / 已花多少） -->
+    <section class="rounded-2xl bg-[#131823]/95 backdrop-blur-md border border-slate-800/90 p-4 sm:p-5 space-y-4 shadow-xl">
+
+      <!-- 主数字双栏：本期还能花（突出） + 本期已支出 -->
+      <div class="grid grid-cols-12 gap-3 items-end">
+        <div class="col-span-7">
+          <p id="remainingLabel" class="text-xs font-medium text-slate-400 mb-1">本期还能花</p>
+          <div class="flex items-baseline gap-1">
+            <span id="remainingCurrency" class="font-mono text-xl font-semibold text-[#00f0ff]/80">¥</span>
+            <span id="remainingAmountText" class="font-mono text-3xl sm:text-4xl font-bold tracking-tight text-[#00f0ff]">100,000</span>
+          </div>
+        </div>
+
+        <div class="col-span-5 text-right border-l border-slate-800/80 pl-3">
+          <p class="text-xs font-medium text-slate-400 mb-1">本期已支出</p>
+          <div class="flex items-baseline justify-end gap-0.5">
+            <span class="font-mono text-sm font-semibold text-slate-400">¥</span>
+            <span id="totalSpentText" class="font-mono text-xl sm:text-2xl font-bold text-white">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 支出构成拆解：日常支出 + 预设固定（可直达设置） -->
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#0b0e14]/80 border border-slate-800/70 rounded-xl px-3 py-2">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 text-slate-400">
+          <span>日常支出 <strong id="variableSpentText" class="font-mono text-slate-200 font-semibold">¥0</strong></span>
+          <span class="text-slate-600">+</span>
+          <button
+            id="quickFixedShortcutBtn"
+            type="button"
+            class="inline-flex items-center gap-1 text-slate-300 hover:text-[#00f0ff] transition underline decoration-slate-600 hover:decoration-[#00f0ff] underline-offset-4"
+            title="点击管理预设固定开支"
+          >
+            <span>预设固定</span>
+            <strong id="fixedTotalText" class="font-mono text-amber-400 font-semibold">¥0</strong>
+          </button>
+        </div>
+        <span class="text-[11px] text-slate-500 font-mono">预算 <span id="budgetTotalText" class="text-slate-300">¥100,000</span></span>
+      </div>
+
+      <!-- 分段预算进度条（预设固定 + 日常消费）与日均可用状态条 -->
+      <div class="space-y-2.5">
+        <div class="w-full h-2.5 bg-[#0b0e14] rounded-full overflow-hidden border border-slate-800/90 flex">
+          <!-- 固定开支预扣段 -->
+          <div
+            id="fixedProgressBar"
+            class="h-full bg-amber-400/85 transition-all duration-300 ease-out"
+            style="width: 0%;"
+            title="预设固定开支占比"
+          ></div>
+          <!-- 日常变动支出段 -->
+          <div
+            id="variableProgressBar"
+            class="h-full bg-gradient-to-r from-[#00f0ff] to-[#00ff9d] transition-all duration-300 ease-out"
+            style="width: 0%;"
+            title="日常支出占比"
+          ></div>
+        </div>
+
+        <!-- 醒目状态条 -->
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <span id="cycleDaysText" class="text-xs font-medium text-slate-400">剩余 16 天</span>
+          <span id="dailyStatusBadge" class="font-mono text-xs sm:text-sm font-bold text-[#00f0ff] bg-[#00f0ff]/10 border border-[#00f0ff]/30 px-2.5 py-1 rounded-lg">
+            日均可用 ¥6,250
+          </span>
+        </div>
+      </div>
+
+      <!-- 日常分类小计胶囊（点击联动筛选下方流水） -->
+      <div id="categorySummaryWrap" class="hidden pt-3 border-t border-slate-800/80">
+        <div id="categorySummaryChips" class="flex flex-wrap gap-1.5">
+          <!-- 由 JS 渲染 -->
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 极速记账区（纯支出，3秒单手完成） -->
+    <section class="rounded-2xl bg-[#131823]/95 backdrop-blur-md border border-slate-800/90 p-4 sm:p-5 space-y-3.5 shadow-xl">
+      <form id="quickEntryForm" class="space-y-3.5" autocomplete="off">
+
+        <!-- 大号金额输入框 -->
+        <div class="relative flex items-center bg-[#0b0e14] border border-slate-800 focus-within:border-[#00f0ff]/75 rounded-2xl px-4 py-3 transition-colors">
+          <span class="font-mono text-2xl font-bold text-slate-500 mr-2 select-none">¥</span>
+          <input
+            id="entryAmount"
+            type="text"
+            inputmode="decimal"
+            placeholder="0"
+            class="w-full bg-transparent font-mono text-3xl font-bold text-white placeholder-slate-700 outline-none"
+          />
+          <button
+            type="button"
+            id="clearAmountBtn"
+            aria-label="清空金额"
+            class="hidden ml-2 p-1.5 rounded-lg text-slate-500 hover:text-slate-300 hover:bg-slate-800/60 transition"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- 5 大精简日常消费分类（单点霓虹胶囊） -->
+        <div id="categoryPillsGrid" class="flex flex-wrap gap-2">
+          <!-- 由 JS 渲染 -->
+        </div>
+
+        <!-- 日期 + 备注 + 记一笔按钮 紧凑行 -->
+        <div class="flex flex-col sm:flex-row gap-2">
+          <div class="flex gap-2 flex-1 min-w-0">
+            <input
+              id="entryDate"
+              type="date"
+              required
+              aria-label="消费日期"
+              class="w-[126px] shrink-0 bg-[#0b0e14] border border-slate-800 focus:border-[#00f0ff]/60 rounded-xl px-2.5 py-2.5 text-xs font-mono text-slate-200 outline-none transition"
+            />
+            <input
+              id="entryNote"
+              type="text"
+              maxlength="40"
+              placeholder="备注（选填）"
+              class="flex-1 min-w-0 bg-[#0b0e14] border border-slate-800 focus:border-[#00f0ff]/60 rounded-xl px-3 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none transition"
+            />
+          </div>
+
+          <button
+            id="submitEntryBtn"
+            type="submit"
+            class="sm:w-28 py-2.5 px-5 rounded-xl font-bold text-sm text-[#0b0e14] bg-[#00f0ff] hover:bg-[#33f3ff] glow-cyan transition-all active:scale-95 flex items-center justify-center gap-1.5 shrink-0"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>记一笔</span>
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 3. 当期日常流水列表 -->
+    <section class="rounded-2xl bg-[#131823]/85 backdrop-blur-md border border-slate-800/90 p-4 sm:p-5 space-y-3 shadow-xl">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold text-slate-200">当期日常流水</h2>
+          <span id="recordCountBadge" class="font-mono text-[11px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-400">0</span>
+        </div>
+        <button
+          id="clearFilterBtn"
+          type="button"
+          class="hidden text-xs text-[#00f0ff] hover:underline"
+        >
+          显示全部
+        </button>
+      </div>
+
+      <!-- 流水条目容器 -->
+      <div id="recordsList" class="space-y-2">
+        <!-- 由 JS 渲染 -->
+      </div>
+    </section>
+
+  </div>
+
+  <!-- 设置与固定开支弹窗 -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
+    <div class="w-full max-w-md bg-[#131823] border-t sm:border border-slate-700/80 rounded-t-3xl sm:rounded-2xl p-5 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-[#00f0ff]"></span>
+          预算与预设固定开支
+        </h3>
+        <button
+          id="closeSettingsBtn"
+          type="button"
+          aria-label="关闭设置"
+          class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition"
+        >
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- A. 周期总预算设置 -->
+      <div class="space-y-2">
+        <label for="budgetInput" class="block text-xs font-medium text-slate-400">周期总预算（每月 16日 - 次月 15日）</label>
+        <div class="flex gap-2">
+          <div class="relative flex-1 flex items-center bg-[#0b0e14] border border-slate-800 focus-within:border-[#00f0ff]/60 rounded-xl px-3">
+            <span class="font-mono text-slate-400 mr-1.5">¥</span>
+            <input
+              id="budgetInput"
+              type="number"
+              min="0"
+              step="1000"
+              class="w-full bg-transparent py-2.5 font-mono text-base font-semibold text-white outline-none"
+            />
+          </div>
+          <button
+            id="saveBudgetBtn"
+            type="button"
+            class="px-4 py-2.5 rounded-xl bg-[#00f0ff]/15 border border-[#00f0ff]/50 text-[#00f0ff] hover:bg-[#00f0ff]/25 text-xs font-semibold transition active:scale-95"
+          >
+            保存
+          </button>
+        </div>
+      </div>
+
+      <!-- B. 固定开支预设列表（自动从预算中预扣） -->
+      <div class="space-y-3 pt-4 border-t border-slate-800">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-xs font-semibold text-slate-200">固定开支预设</p>
+            <p class="text-[11px] text-slate-500">每期自动预扣，不虚高日均可用额度</p>
+          </div>
+          <span class="font-mono text-xs font-bold text-amber-400 bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 rounded-lg">
+            小计 ¥<span id="modalFixedSubtotal">0</span>
+          </span>
+        </div>
+
+        <!-- 添加新固定开支表单 -->
+        <form id="addFixedForm" class="flex gap-2" autocomplete="off">
+          <input
+            id="fixedNameInput"
+            type="text"
+            maxlength="20"
+            placeholder="名称（如：健身房、话费）"
+            class="flex-1 min-w-0 bg-[#0b0e14] border border-slate-800 focus:border-amber-400/60 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none transition"
+          />
+          <div class="w-28 shrink-0 flex items-center bg-[#0b0e14] border border-slate-800 focus-within:border-amber-400/60 rounded-xl px-2.5">
+            <span class="font-mono text-xs text-slate-500 mr-1">¥</span>
+            <input
+              id="fixedAmountInput"
+              type="text"
+              inputmode="numeric"
+              placeholder="金额"
+              class="w-full bg-transparent py-2 font-mono text-xs font-semibold text-white placeholder-slate-600 outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            class="px-3 py-2 rounded-xl bg-amber-400/15 border border-amber-400/50 text-amber-300 hover:bg-amber-400/25 text-xs font-semibold shrink-0 transition active:scale-95"
+          >
+            添加
+          </button>
+        </form>
+
+        <!-- 已有固定开支列表 -->
+        <div id="fixedItemsList" class="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+          <!-- 由 JS 渲染 -->
+        </div>
+      </div>
+
+      <!-- C. Google Sheets 云端表格备份 -->
+      <div id="googleSheetsSection" class="space-y-3 pt-4 border-t border-slate-800">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <p class="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5 text-[#00ff9d]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
+              </svg>
+              Google Sheets 云端表格备份
+            </p>
+            <p id="lastSyncTimeText" class="text-[11px] text-slate-500 font-mono mt-0.5">尚未同步</p>
+          </div>
+          <span id="modalSyncPill" class="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 border border-slate-700">
+            仅本地
+          </span>
+        </div>
+
+        <!-- Apps Script Web App URL 输入 -->
+        <div class="space-y-1.5">
+          <label for="gasUrlInput" class="block text-[11px] text-slate-400">Apps Script Web App URL</label>
+          <div class="flex gap-2">
+            <input
+              id="gasUrlInput"
+              type="url"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              class="flex-1 min-w-0 bg-[#0b0e14] border border-slate-800 focus:border-[#00ff9d]/60 rounded-xl px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-600 outline-none transition"
+            />
+            <button
+              id="saveGasUrlBtn"
+              type="button"
+              class="px-3.5 py-2 rounded-xl bg-[#00ff9d]/15 border border-[#00ff9d]/50 text-[#00ff9d] hover:bg-[#00ff9d]/25 text-xs font-semibold shrink-0 transition active:scale-95"
+            >
+              保存
+            </button>
+          </div>
+        </div>
+
+        <!-- 自动同步开关 -->
+        <label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#0b0e14]/90 border border-slate-800/90 cursor-pointer select-none">
+          <div>
+            <p class="text-xs font-medium text-slate-200">记账 / 删除后自动同步</p>
+            <p class="text-[11px] text-slate-500">后台静默备份到表格，不阻塞记账操作</p>
+          </div>
+          <div class="relative shrink-0">
+            <input id="autoSyncToggle" type="checkbox" class="sr-only peer" />
+            <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:bg-[#00ff9d]/80 transition-colors"></div>
+            <div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
+          </div>
+        </label>
+
+        <!-- 同步与恢复操作按钮 -->
+        <div class="grid grid-cols-2 gap-2">
+          <button
+            id="syncAllBtn"
+            type="button"
+            class="py-2.5 px-3 rounded-xl bg-[#00ff9d]/15 border border-[#00ff9d]/50 hover:bg-[#00ff9d]/25 text-[#00ff9d] text-xs font-semibold flex items-center justify-center gap-1.5 transition active:scale-95 disabled:opacity-50"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            </svg>
+            <span>一键全量备份</span>
+          </button>
+
+          <button
+            id="pullSheetBtn"
+            type="button"
+            class="py-2.5 px-3 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/45 hover:bg-[#00f0ff]/20 text-[#00f0ff] text-xs font-semibold flex items-center justify-center gap-1.5 transition active:scale-95 disabled:opacity-50"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M9 19l3 3m0 0l3-3m-3 3V10" />
+            </svg>
+            <span>从表格恢复</span>
+          </button>
+        </div>
+
+        <!-- 复制 Apps Script 后端代码与折叠预览 -->
+        <div class="space-y-2">
+          <button
+            id="copyGasCodeBtn"
+            type="button"
+            class="w-full py-2 px-3 rounded-xl bg-[#0b0e14] border border-slate-700 hover:border-purple-400/60 text-slate-300 hover:text-purple-300 text-xs font-medium flex items-center justify-center gap-1.5 transition active:scale-95"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span>复制 Apps Script 代码 (Code.gs)</span>
+          </button>
+
+          <details class="rounded-xl bg-[#0b0e14]/80 border border-slate-800/90 overflow-hidden">
+            <summary class="px-3 py-2 text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer select-none">
+              查看 Apps Script 部署代码（点击展开）
+            </summary>
+            <pre id="gasScriptPreview" class="px-3 pb-3 text-[10px] leading-relaxed font-mono text-slate-400 overflow-x-auto max-h-44 border-t border-slate-800/70 pt-2"></pre>
+          </details>
+        </div>
+      </div>
+
+      <!-- D. 本地 JSON 备份与导入 -->
+      <div class="space-y-2.5 pt-4 border-t border-slate-800">
+        <div class="flex items-center justify-between">
+          <p class="text-xs font-semibold text-slate-300">本地 JSON 备份与迁移</p>
+          <span class="text-[11px] text-slate-500 font-mono">共 <span id="storageCountInfo">0</span> 条流水</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            id="exportJsonBtn"
+            type="button"
+            class="py-2.5 px-3 rounded-xl bg-[#0b0e14] border border-slate-700 hover:border-[#00ff9d]/60 text-slate-200 hover:text-[#00ff9d] text-xs font-medium flex items-center justify-center gap-1.5 transition active:scale-95"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            导出 JSON
+          </button>
+
+          <label
+            for="importJsonInput"
+            class="cursor-pointer py-2.5 px-3 rounded-xl bg-[#0b0e14] border border-slate-700 hover:border-[#00f0ff]/60 text-slate-200 hover:text-[#00f0ff] text-xs font-medium flex items-center justify-center gap-1.5 transition active:scale-95"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+            导入 JSON
+          </label>
+          <input id="importJsonInput" type="file" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自定义确认恢复弹窗（替代原生 confirm） -->
+  <div id="confirmRestoreModal" class="fixed inset-0 z-[60] hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div class="w-full max-w-sm bg-[#131823] border border-slate-700/90 rounded-2xl p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-[#00f0ff]/15 border border-[#00f0ff]/40 flex items-center justify-center text-[#00f0ff] shrink-0">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+          </svg>
+        </div>
+        <div>
+          <h4 class="text-sm font-bold text-white">确认从云端表格恢复？</h4>
+          <p class="text-[11px] text-slate-400">此操作将覆盖当前设备的本地记录与预算</p>
+        </div>
+      </div>
+
+      <div id="restoreSummaryBox" class="rounded-xl bg-[#0b0e14] border border-slate-800 p-3 text-xs text-slate-300 space-y-1 font-mono">
+        <!-- 由 JS 填充统计信息 -->
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5">
+        <button
+          id="cancelRestoreBtn"
+          type="button"
+          class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition active:scale-95"
+        >
+          取消
+        </button>
+        <button
+          id="confirmRestoreBtn"
+          type="button"
+          class="py-2.5 px-3 rounded-xl bg-[#00f0ff] hover:bg-[#33f3ff] text-[#0b0e14] text-xs font-bold transition active:scale-95"
+        >
+          确认恢复
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部轻量 Toast / 5秒撤销提示容器 -->
+  <div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-sm pointer-events-none flex flex-col gap-2 items-center"></div>
+
+  <script>
+    /**
+     * ==========================================
+     * SpendPulse - 核心逻辑模块
+     * 兼容模块化 localStorage 键名约定
+     * ==========================================
+     */
+
+    const STORAGE_KEYS = {
+      RECORDS: 'lifeos_finance_records',
+      CONFIG: 'lifeos_finance_config'
+    };
+
+    // 5 大精简日常支出分类
+    const CATEGORIES = [
+      {
+        id: 'food',
+        label: '餐饮补剂',
+        dotColor: '#00f0ff',
+        activeClass: 'bg-[#00f0ff]/15 text-[#00f0ff] border-[#00f0ff]/60 shadow-[0_0_12px_-3px_rgba(0,240,255,0.45)]',
+        badgeClass: 'bg-[#00f0ff]/15 text-[#00f0ff] border-[#00f0ff]/40',
+        icon: `<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 11h16M5 11l1 8a2 2 0 002 2h8a2 2 0 002-2l1-8M8 11V7a4 4 0 018 0v4" /></svg>`
+      },
+      {
+        id: 'commute',
+        label: '交通出行',
+        dotColor: '#38bdf8',
+        activeClass: 'bg-sky-400/15 text-sky-400 border-sky-400/60 shadow-[0_0_12px_-3px_rgba(56,189,248,0.45)]',
+        badgeClass: 'bg-sky-400/15 text-sky-400 border-sky-400/40',
+        icon: `<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h8m-8 4h8m-6 7l-2 2m8-2l2 2M6 5h12a2 2 0 012 2v8a3 3 0 01-3 3H7a3 3 0 01-3-3V7a2 2 0 012-2z" /></svg>`
+      },
+      {
+        id: 'fitness',
+        label: '运动健康',
+        dotColor: '#00ff9d',
+        activeClass: 'bg-[#00ff9d]/15 text-[#00ff9d] border-[#00ff9d]/60 shadow-[0_0_12px_-3px_rgba(0,255,157,0.45)]',
+        badgeClass: 'bg-[#00ff9d]/15 text-[#00ff9d] border-[#00ff9d]/40',
+        icon: `<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" /></svg>`
+      },
+      {
+        id: 'hobby',
+        label: '娱乐爱好',
+        dotColor: '#c084fc',
+        activeClass: 'bg-purple-400/15 text-purple-400 border-purple-400/60 shadow-[0_0_12px_-3px_rgba(192,132,252,0.45)]',
+        badgeClass: 'bg-purple-400/15 text-purple-400 border-purple-400/40',
+        icon: `<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>`
+      },
+      {
+        id: 'other',
+        label: '其他杂项',
+        dotColor: '#94a3b8',
+        activeClass: 'bg-slate-400/15 text-slate-200 border-slate-400/60',
+        badgeClass: 'bg-slate-400/15 text-slate-300 border-slate-500/40',
+        icon: `<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h.01M12 12h.01M19 12h.01M6 12a1 1 0 11-2 0 1 1 0 012 0zm7 0a1 1 0 11-2 0 1 1 0 012 0zm7 0a1 1 0 11-2 0 1 1 0 012 0z" /></svg>`
+      }
+    ];
+
+    const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map(c => [c.id, c]));
+
+    // 应用状态
+    let state = {
+      records: [],
+      config: {
+        budget: 100000,
+        currency: '¥',
+        fixedExpenses: [], // [{ id: 'fix_1', name: '健身房', amount: 8800 }]
+        gasUrl: '',
+        autoSync: false,
+        lastSyncTime: ''
+      },
+      currentCycle: null,
+      viewCycle: null,
+      selectedCategory: 'food',
+      activeFilter: 'all',
+      lastDeleted: null,
+      syncStatus: 'local', // 'local' | 'synced' | 'syncing' | 'error'
+      pendingRestoreData: null
+    };
+
+    // 配套 Google Apps Script (Code.gs) 完整后端脚本
+    const GAS_SCRIPT_TEMPLATE = `/**
+ * SpendPulse - Google Sheets 云端备份脚本 (Code.gs)
+ * 部署方式：部署 -> 新建部署 -> Web 应用 -> 执行身份：我 -> 谁可以访问：所有人
+ */
+const SHEET_RECORDS = 'SpendPulse_Records';
+const SHEET_CONFIG  = 'SpendPulse_Config';
+
+function doPost(e) {
+  try {
+    const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    const payload = JSON.parse(raw);
+
+    if (payload.action === 'sync_all') {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+      // 1. 写入流水表 SpendPulse_Records
+      let recSheet = ss.getSheetByName(SHEET_RECORDS);
+      if (!recSheet) recSheet = ss.insertSheet(SHEET_RECORDS);
+      recSheet.clearContents();
+
+      const headers = ['id', 'date', 'amount', 'type', 'category', 'note', 'tags'];
+      const records = Array.isArray(payload.records) ? payload.records : [];
+      const rows = [headers];
+
+      records.forEach(r => {
+        rows.push([
+          String(r.id || ''),
+          String(r.date || ''),
+          Number(r.amount) || 0,
+          String(r.type || 'expense'),
+          String(r.category || 'other'),
+          String(r.note || ''),
+          JSON.stringify(Array.isArray(r.tags) ? r.tags : [])
+        ]);
+      });
+
+      recSheet.getRange(1, 1, rows.length, headers.length).setValues(rows);
+      // 将日期列强制设为纯文本格式，防止自动转换
+      if (rows.length > 1) {
+        recSheet.getRange(2, 2, rows.length - 1, 1).setNumberFormat('@');
+      }
+
+      // 2. 写入配置表 SpendPulse_Config
+      let cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+      if (!cfgSheet) cfgSheet = ss.insertSheet(SHEET_CONFIG);
+      cfgSheet.clearContents();
+
+      const cfg = payload.config || {};
+      const syncedAt = new Date().toISOString();
+      const cfgRows = [
+        ['key', 'value'],
+        ['budget', String(Number(cfg.budget) || 0)],
+        ['currency', String(cfg.currency || '¥')],
+        ['fixedExpenses', JSON.stringify(Array.isArray(cfg.fixedExpenses) ? cfg.fixedExpenses : [])],
+        ['updatedAt', syncedAt]
+      ];
+      cfgSheet.getRange(1, 1, cfgRows.length, 2).setValues(cfgRows);
+
+      return createJsonOutput({
+        status: 'ok',
+        count: records.length,
+        syncedAt: syncedAt
+      });
+    }
+
+    return createJsonOutput({ status: 'error', message: 'Unknown action' });
+  } catch (err) {
+    return createJsonOutput({ status: 'error', message: err.toString() });
+  }
+}
+
+function doGet(e) {
+  try {
+    const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : '';
+    if (action !== 'pull') {
+      return createJsonOutput({ status: 'ok', message: 'SpendPulse API is running.' });
+    }
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const tz = Session.getScriptTimeZone();
+
+    // 1. 读取流水
+    const records = [];
+    const recSheet = ss.getSheetByName(SHEET_RECORDS);
+    if (recSheet && recSheet.getLastRow() > 1) {
+      const data = recSheet.getDataRange().getValues();
+      for (let i = 1; i < data.length; i++) {
+        const row = data[i];
+        if (!row[0] && !row[1]) continue;
+        const rawDate = row[1];
+        const dateStr = (rawDate instanceof Date)
+          ? Utilities.formatDate(rawDate, tz, 'yyyy-MM-dd')
+          : String(rawDate).slice(0, 10);
+        let tags = [];
+        try { tags = JSON.parse(row[6] || '[]'); } catch (_) {}
+
+        records.push({
+          id: String(row[0]),
+          date: dateStr,
+          amount: Number(row[2]) || 0,
+          type: String(row[3] || 'expense'),
+          category: String(row[4] || 'other'),
+          note: String(row[5] || ''),
+          tags: Array.isArray(tags) ? tags : []
+        });
+      }
+    }
+
+    // 2. 读取配置
+    const config = { budget: 100000, currency: '¥', fixedExpenses: [] };
+    const cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+    if (cfgSheet && cfgSheet.getLastRow() > 1) {
+      const cfgData = cfgSheet.getDataRange().getValues();
+      for (let i = 1; i < cfgData.length; i++) {
+        const key = String(cfgData[i][0]);
+        const val = cfgData[i][1];
+        if (key === 'budget') config.budget = Number(val) || 0;
+        if (key === 'currency' && val) config.currency = String(val);
+        if (key === 'fixedExpenses') {
+          try {
+            const parsed = JSON.parse(val || '[]');
+            if (Array.isArray(parsed)) config.fixedExpenses = parsed;
+          } catch (_) {}
+        }
+      }
+    }
+
+    return createJsonOutput({ status: 'ok', records: records, config: config });
+  } catch (err) {
+    return createJsonOutput({ status: 'error', message: err.toString() });
+  }
+}
+
+function createJsonOutput(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
+    // ==========================================
+    // 日期与 16日 ~ 次月15日 账期计算工具
+    // ==========================================
+
+    function formatDateYMD(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseDateYMD(str) {
+      const [y, m, d] = str.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    /** 获取指定日期归属的 16日-次月15日 账期标识 */
+    function getCycleForDate(date) {
+      const y = date.getFullYear();
+      const m = date.getMonth();
+      const d = date.getDate();
+      if (d >= 16) {
+        return { year: y, month: m };
+      }
+      const prev = new Date(y, m - 1, 1);
+      return { year: prev.getFullYear(), month: prev.getMonth() };
+    }
+
+    /** 根据账期标识返回起止日期与紧凑标题 */
+    function getCycleBounds(cycle) {
+      const startDate = new Date(cycle.year, cycle.month, 16);
+      const endDate = new Date(cycle.year, cycle.month + 1, 15);
+      const startStr = formatDateYMD(startDate);
+      const endStr = formatDateYMD(endDate);
+
+      const sm = String(startDate.getMonth() + 1).padStart(2, '0');
+      const em = String(endDate.getMonth() + 1).padStart(2, '0');
+      const nowYear = new Date().getFullYear();
+      const showYear = startDate.getFullYear() !== nowYear || endDate.getFullYear() !== nowYear;
+      const label = showYear
+        ? `${String(startDate.getFullYear()).slice(2)}/${sm}/16 - ${em}/15`
+        : `${sm}/16 - ${em}/15`;
+
+      return { startDate, endDate, startStr, endStr, label };
+    }
+
+    function shiftCycle(cycle, delta) {
+      const d = new Date(cycle.year, cycle.month + delta, 1);
+      return { year: d.getFullYear(), month: d.getMonth() };
+    }
+
+    function diffDays(a, b) {
+      const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+      const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+      return Math.round((utcB - utcA) / 86400000);
+    }
+
+    function formatMoney(num) {
+      const rounded = Math.round(num * 100) / 100;
+      return rounded.toLocaleString('ja-JP', { maximumFractionDigits: 2 });
+    }
+
+    function parseNumericInput(val) {
+      const cleaned = String(val)
+        .replace(/[，,\s]/g, '')
+        .replace(/[０-９．]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xfee0));
+      return parseFloat(cleaned);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // ==========================================
+    // localStorage 持久化读写
+    // ==========================================
+
+    function loadFromStorage() {
+      try {
+        const rawRecords = localStorage.getItem(STORAGE_KEYS.RECORDS);
+        if (rawRecords) {
+          const parsed = JSON.parse(rawRecords);
+          if (Array.isArray(parsed)) {
+            state.records = parsed;
+          }
+        }
+      } catch (err) {
+        console.error('读取记录失败:', err);
+        state.records = [];
+      }
+
+      try {
+        const rawConfig = localStorage.getItem(STORAGE_KEYS.CONFIG);
+        if (rawConfig) {
+          const parsedCfg = JSON.parse(rawConfig);
+          if (parsedCfg && typeof parsedCfg === 'object') {
+            state.config = {
+              budget: Number(parsedCfg.budget) >= 0 ? Number(parsedCfg.budget) : 100000,
+              currency: parsedCfg.currency || '¥',
+              fixedExpenses: Array.isArray(parsedCfg.fixedExpenses)
+                ? parsedCfg.fixedExpenses.filter(i => i && i.name && Number(i.amount) >= 0)
+                : [],
+              gasUrl: typeof parsedCfg.gasUrl === 'string' ? parsedCfg.gasUrl.trim() : '',
+              autoSync: Boolean(parsedCfg.autoSync),
+              lastSyncTime: typeof parsedCfg.lastSyncTime === 'string' ? parsedCfg.lastSyncTime : ''
+            };
+          }
+        } else {
+          saveConfigToStorage();
+        }
+      } catch (err) {
+        console.error('读取配置失败:', err);
+      }
+
+      // 初始化同步状态显示
+      if (state.config.gasUrl) {
+        state.syncStatus = state.config.lastSyncTime ? 'synced' : 'local';
+      } else {
+        state.syncStatus = 'local';
+      }
+    }
+
+    function saveRecordsToStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(state.records));
+      } catch (err) {
+        showToast('保存记录失败，请检查存储空间', 'error');
+      }
+    }
+
+    function saveConfigToStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(state.config));
+      } catch (err) {
+        showToast('保存配置失败', 'error');
+      }
+    }
+
+    // ==========================================
+    // 核心渲染函数
+    // ==========================================
+
+    function renderAll() {
+      renderDashboard();
+      renderCategoryPills();
+      renderRecordsList();
+      renderFixedExpensesModalList();
+      renderSyncStatus();
+      document.getElementById('storageCountInfo').textContent = state.records.filter(r => r.type !== 'income').length;
+    }
+
+    /** 渲染顶部云端同步徽章与设置面板同步状态 */
+    function renderSyncStatus() {
+      const badgeBtn = document.getElementById('cloudSyncBadge');
+      const badgeLabel = document.getElementById('cloudSyncLabel');
+      const modalPill = document.getElementById('modalSyncPill');
+      const lastSyncEl = document.getElementById('lastSyncTimeText');
+
+      const hasUrl = Boolean(state.config.gasUrl);
+      let label = '仅本地';
+      let badgeColor = 'text-slate-400 hover:text-[#00f0ff]';
+      let pillClass = 'bg-slate-800 text-slate-400 border-slate-700';
+
+      if (state.syncStatus === 'syncing') {
+        label = '同步中...';
+        badgeColor = 'text-[#00f0ff] animate-pulse';
+        pillClass = 'bg-[#00f0ff]/15 text-[#00f0ff] border-[#00f0ff]/40';
+      } else if (state.syncStatus === 'error') {
+        label = '同步失败';
+        badgeColor = 'text-[#ff3b5c] hover:text-[#ff3b5c]';
+        pillClass = 'bg-[#ff3b5c]/15 text-[#ff3b5c] border-[#ff3b5c]/40';
+      } else if (hasUrl && state.syncStatus === 'synced') {
+        label = '已同步';
+        badgeColor = 'text-[#00ff9d] hover:text-[#00ff9d]';
+        pillClass = 'bg-[#00ff9d]/15 text-[#00ff9d] border-[#00ff9d]/40';
+      } else if (hasUrl) {
+        label = '已配置表格';
+        badgeColor = 'text-slate-300 hover:text-[#00f0ff]';
+        pillClass = 'bg-slate-800 text-slate-300 border-slate-700';
+      }
+
+      badgeLabel.textContent = label;
+      badgeBtn.className = `mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium transition text-left ${badgeColor}`;
+      modalPill.textContent = label;
+      modalPill.className = `text-[10px] font-semibold px-2 py-0.5 rounded-md border ${pillClass}`;
+
+      if (state.config.lastSyncTime) {
+        lastSyncEl.textContent = `上次同步：${state.config.lastSyncTime}`;
+      } else {
+        lastSyncEl.textContent = hasUrl ? '已配置 URL，尚未执行同步' : '尚未配置云端表格';
+      }
+    }
+
+    /** 格式化本地可读时间戳 */
+    function formatSyncTimestamp(date) {
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      const hh = String(date.getHours()).padStart(2, '0');
+      const mm = String(date.getMinutes()).padStart(2, '0');
+      const ss = String(date.getSeconds()).padStart(2, '0');
+      return `${m}/${d} ${hh}:${mm}:${ss}`;
+    }
+
+    /** 触发后台自动同步（仅在开启 autoSync 且配置了 gasUrl 时） */
+    function triggerAutoSync() {
+      if (state.config.autoSync && state.config.gasUrl) {
+        syncToGoogleSheets(true);
+      }
+    }
+
+    /** 一键全量备份到 Google Sheets（使用 text/plain 规避 CORS 预检） */
+    async function syncToGoogleSheets(isAuto = false) {
+      const url = (state.config.gasUrl || '').trim();
+      if (!url) {
+        if (!isAuto) showToast('请先填写并保存 Apps Script Web App URL', 'error');
+        return;
+      }
+
+      state.syncStatus = 'syncing';
+      renderSyncStatus();
+
+      const syncBtn = document.getElementById('syncAllBtn');
+      if (syncBtn) syncBtn.disabled = true;
+
+      try {
+        const payload = {
+          action: 'sync_all',
+          records: state.records.filter(r => r.type !== 'income'),
+          config: {
+            budget: state.config.budget,
+            currency: state.config.currency,
+            fixedExpenses: state.config.fixedExpenses
+          }
+        };
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        if (data && data.status === 'error') {
+          throw new Error(data.message || '脚本返回错误');
+        }
+
+        state.config.lastSyncTime = formatSyncTimestamp(new Date());
+        saveConfigToStorage();
+        state.syncStatus = 'synced';
+        renderSyncStatus();
+
+        if (!isAuto) {
+          showToast(`云端备份成功（共 ${payload.records.length} 条流水）`, 'success');
+        }
+      } catch (err) {
+        console.error('Google Sheets 同步失败:', err);
+        state.syncStatus = 'error';
+        renderSyncStatus();
+        if (!isAuto) {
+          showToast('同步失败：请检查 URL 权限或网络连接', 'error');
+        }
+      } finally {
+        if (syncBtn) syncBtn.disabled = false;
+      }
+    }
+
+    /** 从 Google Sheets 拉取数据并弹出自定义确认框 */
+    async function pullFromGoogleSheets() {
+      const url = (state.config.gasUrl || '').trim();
+      if (!url) {
+        showToast('请先填写并保存 Apps Script Web App URL', 'error');
+        return;
+      }
+
+      state.syncStatus = 'syncing';
+      renderSyncStatus();
+
+      const pullBtn = document.getElementById('pullSheetBtn');
+      if (pullBtn) pullBtn.disabled = true;
+
+      try {
+        const sep = url.includes('?') ? '&' : '?';
+        const res = await fetch(`${url}${sep}action=pull`, { method: 'GET' });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        if (!data || data.status !== 'ok' || !Array.isArray(data.records)) {
+          throw new Error(data?.message || '返回数据格式无效');
+        }
+
+        const cloudRecords = data.records.filter(r => r && r.date && r.type !== 'income');
+        const cloudConfig = data.config && typeof data.config === 'object' ? data.config : {};
+        const cloudBudget = Number(cloudConfig.budget) >= 0 ? Number(cloudConfig.budget) : state.config.budget;
+        const cloudFixed = Array.isArray(cloudConfig.fixedExpenses) ? cloudConfig.fixedExpenses : [];
+
+        state.pendingRestoreData = {
+          records: cloudRecords,
+          budget: cloudBudget,
+          fixedExpenses: cloudFixed
+        };
+
+        const summaryBox = document.getElementById('restoreSummaryBox');
+        summaryBox.innerHTML = `
+          <div>云端流水记录：<span class="text-[#00f0ff] font-bold">${cloudRecords.length}</span> 条</div>
+          <div>周期总预算：<span class="text-white font-bold">¥${formatMoney(cloudBudget)}</span></div>
+          <div>预设固定开支：<span class="text-amber-300 font-bold">${cloudFixed.length}</span> 项</div>
+        `;
+
+        state.syncStatus = state.config.lastSyncTime ? 'synced' : 'local';
+        renderSyncStatus();
+
+        const modal = document.getElementById('confirmRestoreModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      } catch (err) {
+        console.error('从云端恢复失败:', err);
+        state.syncStatus = 'error';
+        renderSyncStatus();
+        showToast('读取云端表格失败，请检查 URL 与部署权限', 'error');
+      } finally {
+        if (pullBtn) pullBtn.disabled = false;
+      }
+    }
+
+    /** 确认执行云端数据恢复 */
+    function confirmRestoreFromCloud() {
+      if (!state.pendingRestoreData) return;
+
+      const { records, budget, fixedExpenses } = state.pendingRestoreData;
+      state.records = records.map(item => ({
+        id: item.id || ('fin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+        date: String(item.date).slice(0, 10),
+        amount: Number(item.amount) || 0,
+        type: 'expense',
+        category: CATEGORY_MAP[item.category] ? item.category : 'other',
+        note: String(item.note || ''),
+        tags: Array.isArray(item.tags) ? item.tags : []
+      }));
+
+      state.config.budget = budget;
+      state.config.fixedExpenses = fixedExpenses;
+      state.config.lastSyncTime = formatSyncTimestamp(new Date());
+      state.syncStatus = 'synced';
+      state.pendingRestoreData = null;
+
+      saveRecordsToStorage();
+      saveConfigToStorage();
+      document.getElementById('budgetInput').value = state.config.budget;
+
+      closeConfirmRestoreModal();
+      renderAll();
+      showToast(`已从云端表格恢复 ${state.records.length} 条流水`, 'success');
+    }
+
+    function closeConfirmRestoreModal() {
+      const modal = document.getElementById('confirmRestoreModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      state.pendingRestoreData = null;
+    }
+
+    /** 复制 Google Apps Script 代码到剪贴板（兼容 iframe 环境） */
+    function copyAppsScriptCode() {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = GAS_SCRIPT_TEMPLATE;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        textarea.style.pointerEvents = 'none';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (ok) {
+          showToast('Apps Script 代码已复制到剪贴板', 'success');
+        } else {
+          throw new Error('execCommand failed');
+        }
+      } catch (err) {
+        showToast('自动复制受限，请展开下方代码框手动复制', 'error');
+      }
+    }
+
+    /** 渲染顶部仪表盘（核心：还能花多少 & 已经花了多少） */
+    function renderDashboard() {
+      const bounds = getCycleBounds(state.viewCycle);
+      const isCurrent =
+        state.viewCycle.year === state.currentCycle.year &&
+        state.viewCycle.month === state.currentCycle.month;
+
+      document.getElementById('cycleRangeText').textContent = bounds.label;
+      document.getElementById('backToCurrentBtn').classList.toggle('hidden', isCurrent);
+
+      // 1. 过滤出当前账期的纯支出记录（自动过滤掉历史遗留的 income 记录）
+      const cycleExpenses = state.records.filter(
+        r => r.type !== 'income' && r.date >= bounds.startStr && r.date <= bounds.endStr
+      );
+
+      // 2. 核心数值计算
+      const fixedTotal = state.config.fixedExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+      let variableSpent = 0;
+      const catTotals = {};
+
+      for (const rec of cycleExpenses) {
+        const amt = Number(rec.amount) || 0;
+        variableSpent += amt;
+        const catId = CATEGORY_MAP[rec.category] ? rec.category : 'other';
+        catTotals[catId] = (catTotals[catId] || 0) + amt;
+      }
+
+      const totalBudget = Number(state.config.budget) || 0;
+      const totalSpent = fixedTotal + variableSpent;
+      const remaining = totalBudget - totalSpent;
+      const usageRatio = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : (totalSpent > 0 ? 100 : 0);
+
+      // 3. 剩余天数与日均可用计算
+      const today = new Date();
+      const todayZero = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+      const totalCycleDays = diffDays(bounds.startDate, bounds.endDate) + 1;
+
+      let remainingDays = 0;
+      let cyclePhase = 'current'; // 'current' | 'past' | 'future'
+
+      if (isCurrent) {
+        remainingDays = Math.max(1, diffDays(todayZero, bounds.endDate) + 1);
+        cyclePhase = 'current';
+      } else if (bounds.endDate < todayZero) {
+        remainingDays = 0;
+        cyclePhase = 'past';
+      } else {
+        remainingDays = totalCycleDays;
+        cyclePhase = 'future';
+      }
+
+      const dailyAvailable = remainingDays > 0 ? Math.floor(remaining / remainingDays) : 0;
+
+      // 4. 更新主数字与色彩状态（健康青绿 / >=80%琥珀 / 超支霓虹红）
+      const remainingLabel = document.getElementById('remainingLabel');
+      const remainingCurrency = document.getElementById('remainingCurrency');
+      const remainingAmountText = document.getElementById('remainingAmountText');
+
+      if (remaining < 0) {
+        remainingLabel.textContent = '本期已超支';
+        remainingAmountText.textContent = formatMoney(Math.abs(remaining));
+        remainingAmountText.className = 'font-mono text-3xl sm:text-4xl font-bold tracking-tight text-[#ff3b5c]';
+        remainingCurrency.className = 'font-mono text-xl font-semibold text-[#ff3b5c]/80';
+      } else {
+        remainingLabel.textContent = '本期还能花';
+        remainingAmountText.textContent = formatMoney(remaining);
+        if (usageRatio >= 80) {
+          remainingAmountText.className = 'font-mono text-3xl sm:text-4xl font-bold tracking-tight text-[#ffb800]';
+          remainingCurrency.className = 'font-mono text-xl font-semibold text-[#ffb800]/80';
+        } else {
+          remainingAmountText.className = 'font-mono text-3xl sm:text-4xl font-bold tracking-tight text-[#00f0ff]';
+          remainingCurrency.className = 'font-mono text-xl font-semibold text-[#00f0ff]/80';
+        }
+      }
+
+      document.getElementById('totalSpentText').textContent = formatMoney(totalSpent);
+      document.getElementById('variableSpentText').textContent = `¥${formatMoney(variableSpent)}`;
+      document.getElementById('fixedTotalText').textContent = `¥${formatMoney(fixedTotal)}`;
+      document.getElementById('budgetTotalText').textContent = `¥${formatMoney(totalBudget)}`;
+
+      // 5. 更新分段进度条（固定预扣段 + 日常支出段）
+      const fixedBar = document.getElementById('fixedProgressBar');
+      const variableBar = document.getElementById('variableProgressBar');
+
+      if (totalBudget <= 0) {
+        fixedBar.style.width = fixedTotal > 0 ? '50%' : '0%';
+        variableBar.style.width = variableSpent > 0 ? '50%' : '0%';
+      } else {
+        const fixedPct = Math.min(100, (fixedTotal / totalBudget) * 100);
+        const variablePct = Math.min(100 - fixedPct, (variableSpent / totalBudget) * 100);
+        fixedBar.style.width = `${fixedPct}%`;
+        variableBar.style.width = `${Math.max(0, variablePct)}%`;
+      }
+
+      // 根据总使用率动态改变进度条警示色
+      if (usageRatio > 100) {
+        fixedBar.className = 'h-full bg-[#ff3b5c]/75 transition-all duration-300 ease-out';
+        variableBar.className = 'h-full bg-[#ff3b5c] glow-red transition-all duration-300 ease-out';
+      } else if (usageRatio >= 80) {
+        fixedBar.className = 'h-full bg-amber-500/80 transition-all duration-300 ease-out';
+        variableBar.className = 'h-full bg-[#ffb800] transition-all duration-300 ease-out';
+      } else {
+        fixedBar.className = 'h-full bg-amber-400/85 transition-all duration-300 ease-out';
+        variableBar.className = 'h-full bg-gradient-to-r from-[#00f0ff] to-[#00ff9d] transition-all duration-300 ease-out';
+      }
+
+      // 6. 更新底部状态条（剩余天数 · 日均可用 / 超支）
+      const cycleDaysEl = document.getElementById('cycleDaysText');
+      const dailyBadgeEl = document.getElementById('dailyStatusBadge');
+
+      if (cyclePhase === 'current') {
+        cycleDaysEl.textContent = `剩余 ${remainingDays} 天 · 已用 ${Math.round(usageRatio)}%`;
+        if (remaining < 0) {
+          dailyBadgeEl.textContent = `已超支 ¥${formatMoney(Math.abs(remaining))}`;
+          dailyBadgeEl.className = 'font-mono text-xs sm:text-sm font-bold text-[#ff3b5c] bg-[#ff3b5c]/15 border border-[#ff3b5c]/40 px-2.5 py-1 rounded-lg';
+        } else if (usageRatio >= 80) {
+          dailyBadgeEl.textContent = `日均可用 ¥${formatMoney(dailyAvailable)}`;
+          dailyBadgeEl.className = 'font-mono text-xs sm:text-sm font-bold text-[#ffb800] bg-[#ffb800]/15 border border-[#ffb800]/40 px-2.5 py-1 rounded-lg';
+        } else {
+          dailyBadgeEl.textContent = `日均可用 ¥${formatMoney(dailyAvailable)}`;
+          dailyBadgeEl.className = 'font-mono text-xs sm:text-sm font-bold text-[#00ff9d] bg-[#00ff9d]/10 border border-[#00ff9d]/30 px-2.5 py-1 rounded-lg';
+        }
+      } else if (cyclePhase === 'past') {
+        cycleDaysEl.textContent = `历史账期 (${totalCycleDays}天) · 用度 ${Math.round(usageRatio)}%`;
+        if (remaining < 0) {
+          dailyBadgeEl.textContent = `已超支 ¥${formatMoney(Math.abs(remaining))}`;
+          dailyBadgeEl.className = 'font-mono text-xs font-bold text-[#ff3b5c] bg-[#ff3b5c]/15 border border-[#ff3b5c]/35 px-2.5 py-1 rounded-lg';
+        } else {
+          dailyBadgeEl.textContent = `结余 ¥${formatMoney(remaining)}`;
+          dailyBadgeEl.className = 'font-mono text-xs font-bold text-slate-300 bg-slate-800 border border-slate-700 px-2.5 py-1 rounded-lg';
+        }
+      } else {
+        cycleDaysEl.textContent = `未来账期 (${totalCycleDays}天)`;
+        dailyBadgeEl.textContent = `计划日均 ¥${formatMoney(Math.max(0, dailyAvailable))}`;
+        dailyBadgeEl.className = 'font-mono text-xs font-bold text-slate-300 bg-slate-800 border border-slate-700 px-2.5 py-1 rounded-lg';
+      }
+
+      // 7. 渲染可点击筛选的分类小计胶囊
+      const summaryWrap = document.getElementById('categorySummaryWrap');
+      const summaryChips = document.getElementById('categorySummaryChips');
+      const sortedCats = Object.entries(catTotals)
+        .filter(([, val]) => val > 0)
+        .sort((a, b) => b[1] - a[1]);
+
+      if (sortedCats.length === 0) {
+        summaryWrap.classList.add('hidden');
+      } else {
+        summaryWrap.classList.remove('hidden');
+        summaryChips.innerHTML = sortedCats
+          .map(([catId, val]) => {
+            const cat = CATEGORY_MAP[catId] || CATEGORY_MAP.other;
+            const isSelected = state.activeFilter === catId;
+            return `
+              <button
+                type="button"
+                data-filter-cat="${catId}"
+                class="filter-chip-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] border transition active:scale-95 ${
+                  isSelected
+                    ? 'bg-[#00f0ff]/15 border-[#00f0ff]/60 text-white'
+                    : 'bg-[#0b0e14]/90 border-slate-800 text-slate-300 hover:border-slate-600'
+                }"
+              >
+                <span class="w-2 h-2 rounded-full shrink-0" style="background-color:${cat.dotColor};"></span>
+                <span>${cat.label}</span>
+                <span class="font-mono font-semibold text-slate-100">¥${formatMoney(val)}</span>
+              </button>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    /** 渲染 5 大日常分类单点胶囊 */
+    function renderCategoryPills() {
+      const container = document.getElementById('categoryPillsGrid');
+      container.innerHTML = CATEGORIES.map(cat => {
+        const isSelected = state.selectedCategory === cat.id;
+        return `
+          <button
+            type="button"
+            data-cat="${cat.id}"
+            class="cat-select-btn flex-1 min-w-[30%] sm:min-w-0 flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-xl border text-xs font-medium transition-all active:scale-95 ${
+              isSelected
+                ? cat.activeClass
+                : 'bg-[#0b0e14] border-slate-800/90 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+            }"
+          >
+            <span class="shrink-0">${cat.icon}</span>
+            <span class="whitespace-nowrap">${cat.label}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    /** 渲染当期日常流水列表 */
+    function renderRecordsList() {
+      const bounds = getCycleBounds(state.viewCycle);
+      const listEl = document.getElementById('recordsList');
+      const clearFilterBtn = document.getElementById('clearFilterBtn');
+
+      let filtered = state.records.filter(
+        r => r.type !== 'income' && r.date >= bounds.startStr && r.date <= bounds.endStr
+      );
+
+      if (state.activeFilter !== 'all') {
+        filtered = filtered.filter(r => {
+          const mappedId = CATEGORY_MAP[r.category] ? r.category : 'other';
+          return mappedId === state.activeFilter;
+        });
+        clearFilterBtn.classList.remove('hidden');
+      } else {
+        clearFilterBtn.classList.add('hidden');
+      }
+
+      // 按日期倒序，同日按 ID 时间戳倒序
+      filtered.sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return String(b.id).localeCompare(String(a.id));
+      });
+
+      document.getElementById('recordCountBadge').textContent = filtered.length;
+
+      if (filtered.length === 0) {
+        const filterLabel = state.activeFilter === 'all' ? '' : `「${CATEGORY_MAP[state.activeFilter]?.label || ''}」`;
+        listEl.innerHTML = `
+          <div class="py-10 text-center space-y-1.5">
+            <p class="text-sm text-slate-400">本账期暂无${filterLabel}日常消费</p>
+            <p class="text-xs text-slate-600">在上方输入金额并按回车，3 秒即可记完一笔</p>
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(rec => {
+        const cat = CATEGORY_MAP[rec.category] || CATEGORY_MAP.other;
+        const shortDate = rec.date.slice(5).replace('-', '/');
+        const displayTitle = escapeHtml(rec.note || cat.label);
+
+        return `
+          <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0b0e14]/85 border border-slate-800/80 hover:border-slate-700/90 transition">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${cat.badgeClass}">
+                ${cat.icon}
+              </div>
+              <div class="min-w-0">
+                <p class="text-sm font-medium text-slate-100 truncate">${displayTitle}</p>
+                <p class="text-[11px] text-slate-500 font-mono flex items-center gap-1.5 mt-0.5">
+                  <span>${shortDate}</span>
+                  <span>·</span>
+                  <span class="font-sans">${cat.label}</span>
+                </p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="font-mono text-sm sm:text-base font-bold text-white">
+                -¥${formatMoney(rec.amount)}
+              </span>
+              <button
+                type="button"
+                data-delete-id="${rec.id}"
+                aria-label="删除此记录"
+                class="delete-rec-btn p-2 rounded-lg text-slate-600 hover:text-[#ff3b5c] hover:bg-[#ff3b5c]/10 transition active:scale-90"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    /** 渲染设置弹窗中的预设固定开支列表 */
+    function renderFixedExpensesModalList() {
+      const listEl = document.getElementById('fixedItemsList');
+      const subtotalEl = document.getElementById('modalFixedSubtotal');
+      const items = state.config.fixedExpenses;
+
+      const subtotal = items.reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+      subtotalEl.textContent = formatMoney(subtotal);
+
+      if (items.length === 0) {
+        listEl.innerHTML = `
+          <div class="py-4 text-center rounded-xl bg-[#0b0e14]/60 border border-dashed border-slate-800 text-xs text-slate-500">
+            暂未添加固定开支（可添加房租、健身房、话费、订阅会员等）
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = items.map(item => `
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#0b0e14] border border-slate-800/90">
+          <span class="text-xs font-medium text-slate-200 truncate">${escapeHtml(item.name)}</span>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="font-mono text-xs font-semibold text-amber-300">¥${formatMoney(item.amount)}</span>
+            <button
+              type="button"
+              data-delete-fixed="${item.id}"
+              aria-label="删除固定开支"
+              class="delete-fixed-btn p-1 rounded-lg text-slate-500 hover:text-[#ff3b5c] hover:bg-[#ff3b5c]/10 transition"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // ==========================================
+    // 交互与事件处理
+    // ==========================================
+
+    /** 提交日常消费记录 */
+    function handleQuickSubmit(e) {
+      e.preventDefault();
+      const amountInput = document.getElementById('entryAmount');
+      const dateInput = document.getElementById('entryDate');
+      const noteInput = document.getElementById('entryNote');
+
+      const amount = parseNumericInput(amountInput.value);
+      if (!amount || isNaN(amount) || amount <= 0) {
+        showToast('请输入大于 0 的有效金额', 'error');
+        amountInput.focus();
+        return;
+      }
+
+      const dateStr = dateInput.value || formatDateYMD(new Date());
+
+      const newRecord = {
+        id: 'fin_' + Date.now(),
+        date: dateStr,
+        amount: Math.round(amount * 100) / 100,
+        type: 'expense',
+        category: state.selectedCategory,
+        note: noteInput.value.trim(),
+        tags: []
+      };
+
+      state.records.push(newRecord);
+      saveRecordsToStorage();
+
+      // 若补录的日期在其他账期，自动跳转查看
+      const targetCycle = getCycleForDate(parseDateYMD(dateStr));
+      if (targetCycle.year !== state.viewCycle.year || targetCycle.month !== state.viewCycle.month) {
+        state.viewCycle = targetCycle;
+      }
+
+      // 脉冲微动效
+      const submitBtn = document.getElementById('submitEntryBtn');
+      submitBtn.classList.remove('animate-quick-pulse');
+      void submitBtn.offsetWidth;
+      submitBtn.classList.add('animate-quick-pulse');
+
+      amountInput.value = '';
+      noteInput.value = '';
+      document.getElementById('clearAmountBtn').classList.add('hidden');
+
+      renderAll();
+
+      const catLabel = (CATEGORY_MAP[newRecord.category] || CATEGORY_MAP.other).label;
+      showToast(`已记录 ${catLabel} -¥${formatMoney(newRecord.amount)}`, 'success');
+      triggerAutoSync();
+    }
+
+    /** 删除流水并提供 5 秒撤销 */
+    function handleDeleteRecord(id) {
+      const idx = state.records.findIndex(r => r.id === id);
+      if (idx === -1) return;
+
+      const [removed] = state.records.splice(idx, 1);
+      state.lastDeleted = { record: removed, index: idx };
+      saveRecordsToStorage();
+      renderAll();
+      triggerAutoSync();
+
+      showToast('已删除该条消费记录', 'undo', () => {
+        if (state.lastDeleted) {
+          state.records.splice(state.lastDeleted.index, 0, state.lastDeleted.record);
+          state.lastDeleted = null;
+          saveRecordsToStorage();
+          renderAll();
+          showToast('已撤销删除', 'success');
+          triggerAutoSync();
+        }
+      });
+    }
+
+    /** 添加预设固定开支 */
+    function handleAddFixedExpense(e) {
+      e.preventDefault();
+      const nameInput = document.getElementById('fixedNameInput');
+      const amountInput = document.getElementById('fixedAmountInput');
+
+      const name = nameInput.value.trim();
+      const amount = parseNumericInput(amountInput.value);
+
+      if (!name) {
+        showToast('请输入固定开支名称', 'error');
+        nameInput.focus();
+        return;
+      }
+      if (!amount || isNaN(amount) || amount <= 0) {
+        showToast('请输入有效的固定金额', 'error');
+        amountInput.focus();
+        return;
+      }
+
+      state.config.fixedExpenses.push({
+        id: 'fix_' + Date.now(),
+        name,
+        amount: Math.round(amount * 100) / 100
+      });
+
+      saveConfigToStorage();
+      nameInput.value = '';
+      amountInput.value = '';
+      renderAll();
+      showToast(`已添加固定开支「${name}」`, 'success');
+      triggerAutoSync();
+    }
+
+    /** 删除预设固定开支 */
+    function handleDeleteFixedExpense(id) {
+      state.config.fixedExpenses = state.config.fixedExpenses.filter(item => item.id !== id);
+      saveConfigToStorage();
+      renderAll();
+      showToast('已移除该固定开支', 'info');
+      triggerAutoSync();
+    }
+
+    /** 底部轻量 Toast（支持 5 秒撤销） */
+    function showToast(message, type = 'info', onUndo = null) {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+
+      let borderClass = 'border-slate-700 text-slate-100';
+      if (type === 'success') borderClass = 'border-[#00ff9d]/50 text-[#00ff9d]';
+      if (type === 'error') borderClass = 'border-[#ff3b5c]/60 text-[#ff3b5c]';
+      if (type === 'undo') borderClass = 'border-[#00f0ff]/50 text-slate-100';
+
+      toast.className = `pointer-events-auto w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#131823]/95 backdrop-blur-md border ${borderClass} shadow-2xl text-xs font-medium transition-all duration-200 opacity-0 translate-y-2`;
+      toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+
+      if (type === 'undo' && typeof onUndo === 'function') {
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.textContent = '撤销';
+        undoBtn.className = 'px-2.5 py-1 rounded-lg bg-[#00f0ff]/20 text-[#00f0ff] hover:bg-[#00f0ff]/30 font-semibold shrink-0 transition';
+        undoBtn.addEventListener('click', () => {
+          onUndo();
+          toast.remove();
+        });
+        toast.appendChild(undoBtn);
+      }
+
+      container.appendChild(toast);
+      requestAnimationFrame(() => {
+        toast.classList.remove('opacity-0', 'translate-y-2');
+      });
+
+      const duration = type === 'undo' ? 5000 : 2400;
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 220);
+      }, duration);
+    }
+
+    /** 导出 JSON 备份 */
+    function handleExportJson() {
+      const payload = {
+        app: 'SpendPulse',
+        exportedAt: new Date().toISOString(),
+        config: state.config,
+        records: state.records
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `spendpulse-backup-${formatDateYMD(new Date())}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('JSON 备份已导出', 'success');
+    }
+
+    /** 导入 JSON 备份（合并去重） */
+    function handleImportJson(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function (evt) {
+        try {
+          const data = JSON.parse(evt.target.result);
+          let incomingRecords = [];
+
+          if (Array.isArray(data)) {
+            incomingRecords = data;
+          } else if (data && Array.isArray(data.records)) {
+            incomingRecords = data.records;
+            if (data.config && typeof data.config === 'object') {
+              if (typeof data.config.budget === 'number') {
+                state.config.budget = data.config.budget;
+              }
+              if (Array.isArray(data.config.fixedExpenses)) {
+                state.config.fixedExpenses = data.config.fixedExpenses;
+              }
+              saveConfigToStorage();
+              document.getElementById('budgetInput').value = state.config.budget;
+            }
+          } else {
+            throw new Error('JSON 格式无效');
+          }
+
+          const existingIds = new Set(state.records.map(r => r.id));
+          let addedCount = 0;
+
+          for (const item of incomingRecords) {
+            if (!item || !item.date || typeof item.amount !== 'number') continue;
+            if (item.type === 'income') continue; // 忽略纯收入记录
+            const id = item.id || ('fin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+            if (!existingIds.has(id)) {
+              state.records.push({
+                id,
+                date: String(item.date).slice(0, 10),
+                amount: Number(item.amount),
+                type: 'expense',
+                category: CATEGORY_MAP[item.category] ? item.category : 'other',
+                note: String(item.note || ''),
+                tags: Array.isArray(item.tags) ? item.tags : []
+              });
+              existingIds.add(id);
+              addedCount++;
+            }
+          }
+
+          saveRecordsToStorage();
+          renderAll();
+          showToast(`导入完成，新增 ${addedCount} 条消费记录`, 'success');
+        } catch (err) {
+          showToast('导入失败：请检查 JSON 文件格式', 'error');
+        } finally {
+          e.target.value = '';
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    /** 打开设置弹窗 */
+    function openSettingsModal(scrollToCloud = false) {
+      document.getElementById('budgetInput').value = state.config.budget;
+      document.getElementById('gasUrlInput').value = state.config.gasUrl || '';
+      document.getElementById('autoSyncToggle').checked = Boolean(state.config.autoSync);
+      renderFixedExpensesModalList();
+      renderSyncStatus();
+      const modal = document.getElementById('settingsModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      if (scrollToCloud) {
+        setTimeout(() => {
+          document.getElementById('googleSheetsSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      }
+    }
+
+    /** 关闭设置弹窗 */
+    function closeSettingsModal() {
+      const modal = document.getElementById('settingsModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    // ==========================================
+    // 初始化事件绑定
+    // ==========================================
+
+    function initApp() {
+      loadFromStorage();
+
+      const today = new Date();
+      state.currentCycle = getCycleForDate(today);
+      state.viewCycle = { ...state.currentCycle };
+
+      document.getElementById('entryDate').value = formatDateYMD(today);
+      document.getElementById('budgetInput').value = state.config.budget;
+      document.getElementById('gasScriptPreview').textContent = GAS_SCRIPT_TEMPLATE;
+
+      // 顶部云端同步徽章点击直达表格备份设置
+      document.getElementById('cloudSyncBadge').addEventListener('click', () => openSettingsModal(true));
+
+      // 账期切换
+      document.getElementById('prevCycleBtn').addEventListener('click', () => {
+        state.viewCycle = shiftCycle(state.viewCycle, -1);
+        state.activeFilter = 'all';
+        renderAll();
+      });
+      document.getElementById('nextCycleBtn').addEventListener('click', () => {
+        state.viewCycle = shiftCycle(state.viewCycle, 1);
+        state.activeFilter = 'all';
+        renderAll();
+      });
+      document.getElementById('backToCurrentBtn').addEventListener('click', () => {
+        state.viewCycle = { ...state.currentCycle };
+        state.activeFilter = 'all';
+        renderAll();
+      });
+
+      // 金额清空按钮
+      const amountInput = document.getElementById('entryAmount');
+      const clearAmountBtn = document.getElementById('clearAmountBtn');
+      amountInput.addEventListener('input', () => {
+        clearAmountBtn.classList.toggle('hidden', !amountInput.value);
+      });
+      clearAmountBtn.addEventListener('click', () => {
+        amountInput.value = '';
+        clearAmountBtn.classList.add('hidden');
+        amountInput.focus();
+      });
+
+      // 5 大分类选择
+      document.getElementById('categoryPillsGrid').addEventListener('click', e => {
+        const btn = e.target.closest('.cat-select-btn');
+        if (!btn) return;
+        state.selectedCategory = btn.dataset.cat;
+        renderCategoryPills();
+      });
+
+      // 仪表盘分类小计点击筛选（再次点击取消筛选）
+      document.getElementById('categorySummaryChips').addEventListener('click', e => {
+        const btn = e.target.closest('.filter-chip-btn');
+        if (!btn) return;
+        const catId = btn.dataset.filterCat;
+        state.activeFilter = state.activeFilter === catId ? 'all' : catId;
+        renderAll();
+      });
+      document.getElementById('clearFilterBtn').addEventListener('click', () => {
+        state.activeFilter = 'all';
+        renderAll();
+      });
+
+      // 记账提交与删除
+      document.getElementById('quickEntryForm').addEventListener('submit', handleQuickSubmit);
+      document.getElementById('recordsList').addEventListener('click', e => {
+        const btn = e.target.closest('.delete-rec-btn');
+        if (!btn) return;
+        handleDeleteRecord(btn.dataset.deleteId);
+      });
+
+      // 设置弹窗与「预设固定」快捷入口
+      document.getElementById('openSettingsBtn').addEventListener('click', () => openSettingsModal(false));
+      document.getElementById('quickFixedShortcutBtn').addEventListener('click', () => openSettingsModal(false));
+      document.getElementById('closeSettingsBtn').addEventListener('click', closeSettingsModal);
+      document.getElementById('settingsModal').addEventListener('click', e => {
+        if (e.target.id === 'settingsModal') closeSettingsModal();
+      });
+
+      // 保存周期总预算
+      document.getElementById('saveBudgetBtn').addEventListener('click', () => {
+        const val = Number(document.getElementById('budgetInput').value);
+        if (isNaN(val) || val < 0) {
+          showToast('请输入有效的预算金额', 'error');
+          return;
+        }
+        state.config.budget = val;
+        saveConfigToStorage();
+        renderDashboard();
+        showToast(`周期总预算已更新为 ¥${formatMoney(val)}`, 'success');
+        triggerAutoSync();
+      });
+
+      // 预设固定开支增删
+      document.getElementById('addFixedForm').addEventListener('submit', handleAddFixedExpense);
+      document.getElementById('fixedItemsList').addEventListener('click', e => {
+        const btn = e.target.closest('.delete-fixed-btn');
+        if (!btn) return;
+        handleDeleteFixedExpense(btn.dataset.deleteFixed);
+      });
+
+      // Google Sheets 云端备份事件绑定
+      document.getElementById('saveGasUrlBtn').addEventListener('click', () => {
+        const rawUrl = document.getElementById('gasUrlInput').value.trim();
+        if (rawUrl && !/^https:\/\/script\.google\.com\//i.test(rawUrl)) {
+          showToast('请输入有效的 Google Apps Script 网址', 'error');
+          return;
+        }
+        state.config.gasUrl = rawUrl;
+        if (!rawUrl) {
+          state.syncStatus = 'local';
+        }
+        saveConfigToStorage();
+        renderSyncStatus();
+        showToast(rawUrl ? '云端表格 URL 已保存' : '已清除云端表格 URL', 'success');
+      });
+
+      document.getElementById('autoSyncToggle').addEventListener('change', e => {
+        state.config.autoSync = e.target.checked;
+        saveConfigToStorage();
+        showToast(state.config.autoSync ? '已开启记账后自动同步' : '已关闭自动同步', 'info');
+      });
+
+      document.getElementById('syncAllBtn').addEventListener('click', () => syncToGoogleSheets(false));
+      document.getElementById('pullSheetBtn').addEventListener('click', pullFromGoogleSheets);
+      document.getElementById('copyGasCodeBtn').addEventListener('click', copyAppsScriptCode);
+
+      // 云端恢复二次确认弹窗
+      document.getElementById('cancelRestoreBtn').addEventListener('click', closeConfirmRestoreModal);
+      document.getElementById('confirmRestoreBtn').addEventListener('click', confirmRestoreFromCloud);
+      document.getElementById('confirmRestoreModal').addEventListener('click', e => {
+        if (e.target.id === 'confirmRestoreModal') closeConfirmRestoreModal();
+      });
+
+      // 导入与导出 JSON
+      document.getElementById('exportJsonBtn').addEventListener('click', handleExportJson);
+      document.getElementById('importJsonInput').addEventListener('change', handleImportJson);
+
+      renderAll();
+    }
+
+    document.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
