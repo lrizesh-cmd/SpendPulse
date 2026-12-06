@@ -452,7 +452,7 @@
         <label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#0b0e14]/90 border border-slate-800/90 cursor-pointer select-none">
           <div>
             <p class="text-xs font-medium text-slate-200">记账 / 删除后自动同步</p>
-            <p class="text-[11px] text-slate-500">后台静默备份到表格，不阻塞记账操作</p>
+            <p class="text-[11px] text-slate-500">先与表格按 id 合并再备份，不覆盖表格里单独添加的记录</p>
           </div>
           <div class="relative shrink-0">
             <input id="autoSyncToggle" type="checkbox" class="sr-only peer" />
@@ -485,6 +485,10 @@
             <span>从表格恢复</span>
           </button>
         </div>
+
+        <p class="text-[11px] text-slate-500 leading-relaxed">
+          打开应用会自动读取表格并按 id 合并：表格里新增或改过的记录会显示出来，手机上删除的记录不会被表格带回。离线或读取失败时只保留本机数据，不会上传。「从表格恢复」仍会用表格整表覆盖本机。
+        </p>
 
         <!-- 复制 Apps Script 后端代码与折叠预览 -->
         <div class="space-y-2">
@@ -582,6 +586,7 @@
   <!-- 底部轻量 Toast / 5秒撤销提示容器 -->
   <div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-sm pointer-events-none flex flex-col gap-2 items-center"></div>
 
+  <script src="sync-merge.js?v=2"></script>
   <script>
     /**
      * ==========================================
@@ -592,7 +597,9 @@
 
     const STORAGE_KEYS = {
       RECORDS: 'lifeos_finance_records',
-      CONFIG: 'lifeos_finance_config'
+      CONFIG: 'lifeos_finance_config',
+      DELETED_IDS: 'lifeos_finance_deleted_ids',
+      SHEET_ID_ALIASES: 'lifeos_finance_sheet_id_aliases'
     };
 
     // 5 大精简日常支出分类
@@ -658,8 +665,15 @@
       activeFilter: 'all',
       lastDeleted: null,
       syncStatus: 'local', // 'local' | 'synced' | 'syncing' | 'error'
-      pendingRestoreData: null
+      pendingRestoreData: null,
+      deletedIds: [],
+      sheetIdAliases: {}
     };
+
+    let cloudTaskQueue = Promise.resolve();
+    let pushLockCount = 0;
+    let lastCloudMergeStartedAt = 0;
+    let recordIdSeq = 0;
 
     // 配套 Google Apps Script (Code.gs) 完整后端脚本
     const GAS_SCRIPT_TEMPLATE = `/**
@@ -920,6 +934,42 @@ function createJsonOutput(obj) {
         console.error('读取配置失败:', err);
       }
 
+      state.deletedIds = [];
+      try {
+        const rawDeleted = localStorage.getItem(STORAGE_KEYS.DELETED_IDS);
+        if (rawDeleted) {
+          const parsedDeleted = JSON.parse(rawDeleted);
+          if (Array.isArray(parsedDeleted)) {
+            state.deletedIds = parsedDeleted
+              .filter(id => typeof id === 'string' && id.trim())
+              .map(id => id.trim());
+          }
+        }
+      } catch (err) {
+        console.error('读取删除标记失败:', err);
+        state.deletedIds = [];
+      }
+
+      state.sheetIdAliases = {};
+      try {
+        const rawAliases = localStorage.getItem(STORAGE_KEYS.SHEET_ID_ALIASES);
+        if (rawAliases) {
+          const parsedAliases = JSON.parse(rawAliases);
+          if (parsedAliases && typeof parsedAliases === 'object' && !Array.isArray(parsedAliases)) {
+            const aliases = {};
+            Object.keys(parsedAliases).forEach(key => {
+              if (typeof parsedAliases[key] === 'string' && parsedAliases[key].trim()) {
+                aliases[key] = parsedAliases[key].trim();
+              }
+            });
+            state.sheetIdAliases = aliases;
+          }
+        }
+      } catch (err) {
+        console.error('读取表格 id 对照失败:', err);
+        state.sheetIdAliases = {};
+      }
+
       // 初始化同步状态显示
       if (state.config.gasUrl) {
         state.syncStatus = state.config.lastSyncTime ? 'synced' : 'local';
@@ -942,6 +992,41 @@ function createJsonOutput(obj) {
       } catch (err) {
         showToast('保存配置失败', 'error');
       }
+    }
+
+    function saveDeletedIds() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(state.deletedIds));
+      } catch (err) {
+        showToast('保存删除记录失败', 'error');
+      }
+    }
+
+    function saveSheetIdAliases() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.SHEET_ID_ALIASES, JSON.stringify(state.sheetIdAliases));
+      } catch (err) {
+        console.error('保存表格 id 对照失败:', err);
+      }
+    }
+
+    function rememberDeletedId(id) {
+      const key = String(id || '').trim();
+      if (!key) return;
+      if (!state.deletedIds.includes(key)) state.deletedIds.push(key);
+      saveDeletedIds();
+    }
+
+    function forgetDeletedId(id) {
+      const key = String(id || '').trim();
+      if (!key) return;
+      state.deletedIds = state.deletedIds.filter(item => item !== key);
+      saveDeletedIds();
+    }
+
+    function createRecordId() {
+      recordIdSeq += 1;
+      return 'fin_' + Date.now() + '_' + recordIdSeq;
     }
 
     // ==========================================
@@ -1016,140 +1101,328 @@ function createJsonOutput(obj) {
       }
     }
 
-    /** 一键全量备份到 Google Sheets（使用 text/plain 规避 CORS 预检） */
-    async function syncToGoogleSheets(isAuto = false) {
+    function enqueueCloudTask(task) {
+      const run = cloudTaskQueue.then(task, task);
+      cloudTaskQueue = run.then(() => {}, () => {});
+      return run;
+    }
+
+    function setPushLock(active) {
+      if (active) {
+        pushLockCount += 1;
+      } else {
+        pushLockCount = Math.max(0, pushLockCount - 1);
+      }
+      const busy = pushLockCount > 0;
+      const syncBtn = document.getElementById('syncAllBtn');
+      const pullBtn = document.getElementById('pullSheetBtn');
+      if (syncBtn) syncBtn.disabled = busy;
+      if (pullBtn) pullBtn.disabled = busy;
+    }
+
+    function fetchWithTimeout(url, options, ms) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const opts = Object.assign({}, options || {});
+      let timer = null;
+      if (controller) {
+        opts.signal = controller.signal;
+        timer = setTimeout(() => controller.abort(), ms || 25000);
+      }
+      return fetch(url, opts).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    }
+
+    /** GET action=pull。失败时返回 ok:false，调用方不得据此改本地或上传。 */
+    async function fetchSheetSnapshot(url) {
+      try {
+        const sep = url.indexOf('?') === -1 ? '?' : '&';
+        const res = await fetchWithTimeout(
+          `${url}${sep}action=pull&_=${Date.now()}`,
+          { method: 'GET', cache: 'no-store' },
+          25000
+        );
+        if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
+        const data = await res.json();
+        if (!data || data.status !== 'ok' || !Array.isArray(data.records)) {
+          return { ok: false, message: (data && data.message) || '返回数据格式无效' };
+        }
+        return {
+          ok: true,
+          records: data.records,
+          config: data.config && typeof data.config === 'object' ? data.config : {}
+        };
+      } catch (err) {
+        console.error('拉取表格失败:', err);
+        return { ok: false, message: '网络错误' };
+      }
+    }
+
+    async function postSyncAll(url, records) {
+      const payload = {
+        action: 'sync_all',
+        records,
+        config: {
+          budget: state.config.budget,
+          currency: state.config.currency,
+          fixedExpenses: state.config.fixedExpenses
+        }
+      };
+      const res = await fetchWithTimeout(url, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      }, 25000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data && data.status === 'error') throw new Error(data.message || '脚本返回错误');
+      return data;
+    }
+
+    function formatMergeToast(stats) {
+      if (!stats) return '';
+      const parts = [];
+      if (stats.added) parts.push(`新增 ${stats.added} 条`);
+      if (stats.updated) parts.push(`更新 ${stats.updated} 条`);
+      if (!parts.length) return '';
+      return `已合并表格记录（${parts.join('，')}）`;
+    }
+
+    /**
+     * 先拉取表格再按 id 合并。
+     * forcePush：用户备份或记账后的自动同步，合并后回写。
+     * 打开应用时只在表格还缺本地新记录、或仍留着已删除 id 时才回写。
+     * 拉取失败不改本地、也不 POST，避免用手机数据覆盖表格。
+     */
+    async function pullMergeAndMaybePush(options) {
+      const opts = options || {};
+      const forcePush = Boolean(opts.forcePush);
+      const allowPush = Boolean(opts.allowPush);
+      const isManual = opts.reason === 'manual';
+      const isAuto = opts.reason === 'auto';
       const url = (state.config.gasUrl || '').trim();
       if (!url) {
-        if (!isAuto) showToast('请先填写并保存 Apps Script Web App URL', 'error');
+        if (isManual) showToast('请先填写并保存 Apps Script Web App URL', 'error');
         return;
       }
 
-      state.syncStatus = 'syncing';
-      renderSyncStatus();
-
-      const syncBtn = document.getElementById('syncAllBtn');
-      if (syncBtn) syncBtn.disabled = true;
-
+      let locked = false;
       try {
-        const payload = {
-          action: 'sync_all',
-          records: state.records.filter(r => r.type !== 'income'),
-          config: {
-            budget: state.config.budget,
-            currency: state.config.currency,
-            fixedExpenses: state.config.fixedExpenses
-          }
-        };
+        if (forcePush) {
+          setPushLock(true);
+          locked = true;
+          state.syncStatus = 'syncing';
+          renderSyncStatus();
+        }
 
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(payload)
+        if (typeof SpendPulseSync === 'undefined') {
+          throw new Error('同步模块未加载，本地记录未改动');
+        }
+
+        const pulled = await fetchSheetSnapshot(url);
+        if (!pulled.ok) {
+          if (forcePush || isAuto) {
+            state.syncStatus = 'error';
+            renderSyncStatus();
+          }
+          if (isManual) showToast('读取云端表格失败，已取消备份，本地记录未改动', 'error');
+          return;
+        }
+
+        const plan = SpendPulseSync.planCloudSync({
+          localRecords: state.records,
+          sheetRecords: pulled.records,
+          deletedIds: state.deletedIds,
+          pullOk: true,
+          idAliases: state.sheetIdAliases,
+          createId: createRecordId
         });
 
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+        const recordsChanged = !SpendPulseSync.sameRecordList(state.records, plan.records);
+        if (recordsChanged) {
+          state.records = plan.records;
+          saveRecordsToStorage();
+        }
+        state.deletedIds = plan.deletedIds;
+        state.sheetIdAliases = plan.idAliases;
+        saveDeletedIds();
+        saveSheetIdAliases();
+        if (recordsChanged) renderAll();
+
+        const shouldPush = allowPush && (forcePush || plan.push);
+        const mergeToast = formatMergeToast(plan.stats);
+        if (!shouldPush) {
+          if (mergeToast && opts.reason === 'open') showToast(mergeToast, 'success');
+          return;
         }
 
-        const data = await res.json();
-        if (data && data.status === 'error') {
-          throw new Error(data.message || '脚本返回错误');
+        if (!forcePush) {
+          state.syncStatus = 'syncing';
+          renderSyncStatus();
         }
 
+        const payload = SpendPulseSync.buildSheetPayload(
+          state.records,
+          pulled.records,
+          state.sheetIdAliases
+        );
+        if (!SpendPulseSync.pushPreservesSheetRows(payload, pulled.records, state.deletedIds)) {
+          throw new Error('合并结果不完整，已取消备份以免覆盖表格');
+        }
+
+        const tombstonesAtPush = state.deletedIds.slice();
+        await postSyncAll(url, payload);
+        state.deletedIds = SpendPulseSync.pruneTombstones(
+          state.deletedIds,
+          payload,
+          tombstonesAtPush
+        );
+        saveDeletedIds();
         state.config.lastSyncTime = formatSyncTimestamp(new Date());
         saveConfigToStorage();
         state.syncStatus = 'synced';
         renderSyncStatus();
 
-        if (!isAuto) {
-          showToast(`云端备份成功（共 ${payload.records.length} 条流水）`, 'success');
+        if (isManual) {
+          showToast(
+            mergeToast ? `云端备份成功，${mergeToast}` : `云端备份成功（共 ${payload.length} 条流水）`,
+            'success'
+          );
+        } else if (mergeToast) {
+          showToast(mergeToast, 'success');
         }
       } catch (err) {
         console.error('Google Sheets 同步失败:', err);
-        state.syncStatus = 'error';
-        renderSyncStatus();
-        if (!isAuto) {
-          showToast('同步失败：请检查 URL 权限或网络连接', 'error');
+        const preserveMessage = err && typeof err.message === 'string' && (
+          err.message.indexOf('合并结果') === 0 || err.message.indexOf('同步模块') === 0
+        );
+        if (forcePush || isAuto || state.syncStatus === 'syncing') {
+          state.syncStatus = 'error';
+          renderSyncStatus();
+        }
+        if (isManual) {
+          showToast(
+            preserveMessage ? err.message : '同步失败：请检查 URL 权限或网络连接。本地记录已保留',
+            'error'
+          );
         }
       } finally {
-        if (syncBtn) syncBtn.disabled = false;
+        if (locked) setPushLock(false);
       }
     }
 
-    /** 从 Google Sheets 拉取数据并弹出自定义确认框 */
-    async function pullFromGoogleSheets() {
+    /** 打开应用、回到前台、或刚保存表格 URL 时合并，不阻塞界面。 */
+    function requestOpenMerge() {
+      if (!state.config.gasUrl) return;
+      const now = Date.now();
+      if (now - lastCloudMergeStartedAt < 1500) return;
+      lastCloudMergeStartedAt = now;
+      enqueueCloudTask(() => pullMergeAndMaybePush({
+        reason: 'open',
+        allowPush: Boolean(state.config.autoSync),
+        forcePush: false
+      }));
+    }
+
+    /** 一键全量备份 / 自动同步：先合并再回写（text/plain 规避 CORS 预检） */
+    function syncToGoogleSheets(isAuto = false) {
+      const url = (state.config.gasUrl || '').trim();
+      if (!url) {
+        if (!isAuto) showToast('请先填写并保存 Apps Script Web App URL', 'error');
+        return Promise.resolve();
+      }
+      return enqueueCloudTask(() => pullMergeAndMaybePush({
+        reason: isAuto ? 'auto' : 'manual',
+        allowPush: true,
+        forcePush: true
+      }));
+    }
+
+    /** 从 Google Sheets 拉取数据并弹出自定义确认框（整表覆盖，需用户确认） */
+    function pullFromGoogleSheets() {
       const url = (state.config.gasUrl || '').trim();
       if (!url) {
         showToast('请先填写并保存 Apps Script Web App URL', 'error');
-        return;
+        return Promise.resolve();
       }
 
-      state.syncStatus = 'syncing';
-      renderSyncStatus();
+      return enqueueCloudTask(async () => {
+        setPushLock(true);
+        try {
+          state.syncStatus = 'syncing';
+          renderSyncStatus();
 
-      const pullBtn = document.getElementById('pullSheetBtn');
-      if (pullBtn) pullBtn.disabled = true;
+          const pulled = await fetchSheetSnapshot(url);
+          if (!pulled.ok) {
+            throw new Error(pulled.message || '返回数据格式无效');
+          }
 
-      try {
-        const sep = url.includes('?') ? '&' : '?';
-        const res = await fetch(`${url}${sep}action=pull`, { method: 'GET' });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+          const cloudRecords = pulled.records.filter(r => r && r.date && r.type !== 'income');
+          const cloudConfig = pulled.config && typeof pulled.config === 'object' ? pulled.config : {};
+          const cloudBudget = Number(cloudConfig.budget) >= 0 ? Number(cloudConfig.budget) : state.config.budget;
+          const cloudFixed = Array.isArray(cloudConfig.fixedExpenses) ? cloudConfig.fixedExpenses : [];
+
+          state.pendingRestoreData = {
+            records: cloudRecords,
+            budget: cloudBudget,
+            fixedExpenses: cloudFixed
+          };
+
+          const summaryBox = document.getElementById('restoreSummaryBox');
+          summaryBox.innerHTML = `
+            <div>云端流水记录：<span class="text-[#00f0ff] font-bold">${cloudRecords.length}</span> 条</div>
+            <div>周期总预算：<span class="text-white font-bold">¥${formatMoney(cloudBudget)}</span></div>
+            <div>预设固定开支：<span class="text-amber-300 font-bold">${cloudFixed.length}</span> 项</div>
+          `;
+
+          state.syncStatus = state.config.lastSyncTime ? 'synced' : 'local';
+          renderSyncStatus();
+
+          const modal = document.getElementById('confirmRestoreModal');
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+        } catch (err) {
+          console.error('从云端恢复失败:', err);
+          state.syncStatus = 'error';
+          renderSyncStatus();
+          showToast('读取云端表格失败，请检查 URL 与部署权限', 'error');
+        } finally {
+          setPushLock(false);
         }
-
-        const data = await res.json();
-        if (!data || data.status !== 'ok' || !Array.isArray(data.records)) {
-          throw new Error(data?.message || '返回数据格式无效');
-        }
-
-        const cloudRecords = data.records.filter(r => r && r.date && r.type !== 'income');
-        const cloudConfig = data.config && typeof data.config === 'object' ? data.config : {};
-        const cloudBudget = Number(cloudConfig.budget) >= 0 ? Number(cloudConfig.budget) : state.config.budget;
-        const cloudFixed = Array.isArray(cloudConfig.fixedExpenses) ? cloudConfig.fixedExpenses : [];
-
-        state.pendingRestoreData = {
-          records: cloudRecords,
-          budget: cloudBudget,
-          fixedExpenses: cloudFixed
-        };
-
-        const summaryBox = document.getElementById('restoreSummaryBox');
-        summaryBox.innerHTML = `
-          <div>云端流水记录：<span class="text-[#00f0ff] font-bold">${cloudRecords.length}</span> 条</div>
-          <div>周期总预算：<span class="text-white font-bold">¥${formatMoney(cloudBudget)}</span></div>
-          <div>预设固定开支：<span class="text-amber-300 font-bold">${cloudFixed.length}</span> 项</div>
-        `;
-
-        state.syncStatus = state.config.lastSyncTime ? 'synced' : 'local';
-        renderSyncStatus();
-
-        const modal = document.getElementById('confirmRestoreModal');
-        modal.classList.remove('hidden');
-        modal.classList.add('flex');
-      } catch (err) {
-        console.error('从云端恢复失败:', err);
-        state.syncStatus = 'error';
-        renderSyncStatus();
-        showToast('读取云端表格失败，请检查 URL 与部署权限', 'error');
-      } finally {
-        if (pullBtn) pullBtn.disabled = false;
-      }
+      });
     }
 
-    /** 确认执行云端数据恢复 */
+    /** 确认执行云端数据恢复（用户明确要求整表覆盖；清空删除标记，避免刚恢复的行被当成已删除） */
     function confirmRestoreFromCloud() {
       if (!state.pendingRestoreData) return;
 
       const { records, budget, fixedExpenses } = state.pendingRestoreData;
-      state.records = records.map(item => ({
-        id: item.id || ('fin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
-        date: String(item.date).slice(0, 10),
-        amount: Number(item.amount) || 0,
-        type: 'expense',
-        category: CATEGORY_MAP[item.category] ? item.category : 'other',
-        note: String(item.note || ''),
-        tags: Array.isArray(item.tags) ? item.tags : []
-      }));
+      if (typeof SpendPulseSync !== 'undefined') {
+        const plan = SpendPulseSync.planCloudSync({
+          localRecords: [],
+          sheetRecords: records,
+          deletedIds: [],
+          pullOk: true,
+          createId: createRecordId
+        });
+        state.records = plan.records;
+        state.sheetIdAliases = plan.idAliases;
+      } else {
+        state.records = records.map(item => ({
+          id: item.id || ('fin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+          date: String(item.date).slice(0, 10),
+          amount: Number(item.amount) || 0,
+          type: 'expense',
+          category: CATEGORY_MAP[item.category] ? item.category : 'other',
+          note: String(item.note || ''),
+          tags: Array.isArray(item.tags) ? item.tags : []
+        }));
+        state.sheetIdAliases = {};
+      }
+      state.deletedIds = [];
+      saveDeletedIds();
+      saveSheetIdAliases();
 
       state.config.budget = budget;
       state.config.fixedExpenses = fixedExpenses;
@@ -1571,6 +1844,7 @@ function createJsonOutput(obj) {
 
       const [removed] = state.records.splice(idx, 1);
       state.lastDeleted = { record: removed, index: idx };
+      rememberDeletedId(removed.id);
       saveRecordsToStorage();
       renderAll();
       triggerAutoSync();
@@ -1578,6 +1852,7 @@ function createJsonOutput(obj) {
       showToast('已删除该条消费记录', 'undo', () => {
         if (state.lastDeleted) {
           state.records.splice(state.lastDeleted.index, 0, state.lastDeleted.record);
+          forgetDeletedId(state.lastDeleted.record.id);
           state.lastDeleted = null;
           saveRecordsToStorage();
           renderAll();
@@ -1673,7 +1948,8 @@ function createJsonOutput(obj) {
         app: 'SpendPulse',
         exportedAt: new Date().toISOString(),
         config: state.config,
-        records: state.records
+        records: state.records,
+        deletedIds: state.deletedIds
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -1716,6 +1992,12 @@ function createJsonOutput(obj) {
             throw new Error('JSON 格式无效');
           }
 
+          if (Array.isArray(data.deletedIds)) {
+            data.deletedIds.forEach(id => {
+              if (typeof id === 'string' && id.trim()) rememberDeletedId(id.trim());
+            });
+          }
+
           const existingIds = new Set(state.records.map(r => r.id));
           let addedCount = 0;
 
@@ -1724,6 +2006,7 @@ function createJsonOutput(obj) {
             if (item.type === 'income') continue; // 忽略纯收入记录
             const id = item.id || ('fin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
             if (!existingIds.has(id)) {
+              forgetDeletedId(id);
               state.records.push({
                 id,
                 date: String(item.date).slice(0, 10),
@@ -1895,6 +2178,7 @@ function createJsonOutput(obj) {
         saveConfigToStorage();
         renderSyncStatus();
         showToast(rawUrl ? '云端表格 URL 已保存' : '已清除云端表格 URL', 'success');
+        if (rawUrl) requestOpenMerge();
       });
 
       document.getElementById('autoSyncToggle').addEventListener('change', e => {
@@ -1919,6 +2203,13 @@ function createJsonOutput(obj) {
       document.getElementById('importJsonInput').addEventListener('change', handleImportJson);
 
       renderAll();
+      requestOpenMerge();
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') requestOpenMerge();
+      });
+      window.addEventListener('pageshow', event => {
+        if (event.persisted) requestOpenMerge();
+      });
     }
 
     document.addEventListener('DOMContentLoaded', initApp);
