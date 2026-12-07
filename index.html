@@ -161,6 +161,21 @@
     <!-- 1. 核心数据仪表盘（还能花多少 / 已花多少） -->
     <section class="rounded-2xl bg-[#131823]/95 backdrop-blur-md border border-slate-800/90 p-4 sm:p-5 space-y-4 shadow-xl">
 
+      <!-- 今日已消费：设备本地日期的支出合计，不随账期切换变化 -->
+      <div
+        class="flex items-center justify-between gap-3 rounded-xl bg-[#0b0e14]/85 border border-[#ffb800]/30 px-3.5 py-3"
+        aria-live="polite"
+      >
+        <div class="min-w-0">
+          <p class="text-xs font-semibold tracking-wide text-[#ffb800]">今日已消费</p>
+          <p id="todaySpentCount" class="text-[11px] text-slate-500 font-mono mt-0.5">0 笔</p>
+        </div>
+        <div class="flex items-baseline gap-0.5 shrink-0">
+          <span class="font-mono text-sm font-semibold text-slate-400">¥</span>
+          <span id="todaySpentText" class="font-mono text-2xl sm:text-3xl font-bold tracking-tight text-white whitespace-nowrap">0</span>
+        </div>
+      </div>
+
       <!-- 主数字双栏：本期还能花（突出） + 本期已支出 -->
       <div class="grid grid-cols-12 gap-3 items-end">
         <div class="col-span-7">
@@ -877,6 +892,75 @@ function createJsonOutput(obj) {
       return rounded.toLocaleString('ja-JP', { maximumFractionDigits: 2 });
     }
 
+    /**
+     * 今日支出合计。
+     * 日期取记录 date 的前 10 位（YYYY-MM-DD），与记账日期、账期过滤同一套本地日历。
+     * 只排除 type === 'income'，其余都算支出，和「本期已支出」里的日常流水一致。
+     * 预设固定开支没有日期，不计入今天。
+     */
+    function sumTodayExpenses(records, todayStr) {
+      let total = 0;
+      let count = 0;
+      const list = Array.isArray(records) ? records : [];
+      for (const rec of list) {
+        if (!rec || rec.type === 'income') continue;
+        if (String(rec.date || '').slice(0, 10) !== todayStr) continue;
+        total += Number(rec.amount) || 0;
+        count += 1;
+      }
+      return { total, count };
+    }
+
+    /** 上次渲染仪表盘时使用的本地日期，用来发现跨日 */
+    let shownLocalDate = '';
+
+    /**
+     * 本地日期变了就跟上：刷新「本期」指针；若正在看本期，视图也跟着走。
+     * 日期框仍停在昨天（没有手改）时改到新的一天，避免跨日后新记账记到昨天。
+     */
+    function syncLocalDateState() {
+      const today = new Date();
+      const todayStr = formatDateYMD(today);
+      if (todayStr === shownLocalDate) return todayStr;
+
+      const previous = shownLocalDate;
+      shownLocalDate = todayStr;
+      if (!state.currentCycle || !state.viewCycle) return todayStr;
+
+      const viewingCurrent =
+        state.viewCycle.year === state.currentCycle.year &&
+        state.viewCycle.month === state.currentCycle.month;
+      const nextCycle = getCycleForDate(today);
+      state.currentCycle = nextCycle;
+      if (viewingCurrent) {
+        state.viewCycle = { year: nextCycle.year, month: nextCycle.month };
+      }
+
+      if (previous) {
+        const dateInput = document.getElementById('entryDate');
+        if (dateInput && dateInput.value === previous) dateInput.value = todayStr;
+      }
+      return todayStr;
+    }
+
+    /** 页面一直开着时，跨过本地零点后重绘今日合计 */
+    function watchLocalDateRollover() {
+      const tick = () => {
+        if (formatDateYMD(new Date()) !== shownLocalDate) renderAll();
+        scheduleNext();
+      };
+      const scheduleNext = () => {
+        if (watchLocalDateRollover.timer) clearTimeout(watchLocalDateRollover.timer);
+        const now = new Date();
+        const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        let delay = nextMidnight.getTime() - now.getTime() + 200;
+        if (!(delay > 0)) delay = 1000;
+        delay = Math.min(delay, 60000);
+        watchLocalDateRollover.timer = setTimeout(tick, delay);
+      };
+      scheduleNext();
+    }
+
     function parseNumericInput(val) {
       const cleaned = String(val)
         .replace(/[，,\s]/g, '')
@@ -1471,6 +1555,11 @@ function createJsonOutput(obj) {
 
     /** 渲染顶部仪表盘（核心：还能花多少 & 已经花了多少） */
     function renderDashboard() {
+      const todayStr = syncLocalDateState();
+      const todayStats = sumTodayExpenses(state.records, todayStr);
+      document.getElementById('todaySpentText').textContent = formatMoney(todayStats.total);
+      document.getElementById('todaySpentCount').textContent = `${todayStats.count} 笔`;
+
       const bounds = getCycleBounds(state.viewCycle);
       const isCurrent =
         state.viewCycle.year === state.currentCycle.year &&
@@ -1834,6 +1923,7 @@ function createJsonOutput(obj) {
 
       const catLabel = (CATEGORY_MAP[newRecord.category] || CATEGORY_MAP.other).label;
       showToast(`已记录 ${catLabel} -¥${formatMoney(newRecord.amount)}`, 'success');
+      requestAnimationFrame(() => revealRecordClearOfToast(newRecord.id));
       triggerAutoSync();
     }
 
@@ -1857,6 +1947,7 @@ function createJsonOutput(obj) {
           saveRecordsToStorage();
           renderAll();
           showToast('已撤销删除', 'success');
+          requestAnimationFrame(() => revealRecordClearOfToast(removed.id));
           triggerAutoSync();
         }
       });
@@ -1903,6 +1994,27 @@ function createJsonOutput(obj) {
       renderAll();
       showToast('已移除该固定开支', 'info');
       triggerAutoSync();
+    }
+
+    /**
+     * 记账后的提示条固定在底部。今日合计把最新一条流水顶到提示条上时，
+     * 删除按钮会点不到。能同时保住「今日已消费」还留在屏幕里，才向上挪一点。
+     */
+    function revealRecordClearOfToast(id) {
+      const safeId = window.CSS && CSS.escape ? CSS.escape(String(id)) : String(id);
+      const btn = document.querySelector(`#recordsList [data-delete-id="${safeId}"]`);
+      const row = btn ? btn.closest('#recordsList > div') : null;
+      if (!row) return;
+      const rect = row.getBoundingClientRect();
+      const toast = document.getElementById('toastContainer');
+      const toastTop = toast ? toast.getBoundingClientRect().top : window.innerHeight;
+      const limit = (toastTop > 0 ? toastTop : window.innerHeight) - 8;
+      const delta = rect.bottom - limit;
+      if (delta <= 0) return;
+      const today = document.getElementById('todaySpentText');
+      const todayTop = today ? today.getBoundingClientRect().top : 0;
+      const maxScroll = Math.max(0, todayTop - 12);
+      if (delta <= maxScroll) window.scrollBy(0, delta);
     }
 
     /** 底部轻量 Toast（支持 5 秒撤销） */
@@ -2203,12 +2315,17 @@ function createJsonOutput(obj) {
       document.getElementById('importJsonInput').addEventListener('change', handleImportJson);
 
       renderAll();
+      watchLocalDateRollover();
       requestOpenMerge();
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') requestOpenMerge();
+        if (document.visibilityState !== 'visible') return;
+        if (formatDateYMD(new Date()) !== shownLocalDate) renderAll();
+        requestOpenMerge();
       });
       window.addEventListener('pageshow', event => {
-        if (event.persisted) requestOpenMerge();
+        if (!event.persisted) return;
+        if (formatDateYMD(new Date()) !== shownLocalDate) renderAll();
+        requestOpenMerge();
       });
     }
 
