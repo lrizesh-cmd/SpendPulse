@@ -4,11 +4,17 @@ const fs = require('fs');
 const path = require('path');
 
 const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
-const match = html.match(/function sumTodayExpenses\(records, todayStr\) \{\n[\s\S]*?\n    \}/);
-if (!match) {
-  throw new Error('sumTodayExpenses was not found in index.html');
+
+function extractFunction(source, name) {
+  const match = source.match(new RegExp(`function ${name}\\([^)]*\\) \\{\\n[\\s\\S]*?\\n    \\}`));
+  if (!match) throw new Error(`${name} was not found in index.html`);
+  return match[0];
 }
-const sumTodayExpenses = new Function(`return (${match[0]});`)();
+
+const spendApi = new Function(
+  `${extractFunction(html, 'isTemporaryExpense')}\n${extractFunction(html, 'sumTodayExpenses')}\n${extractFunction(html, 'cycleSpendTotals')}\n${extractFunction(html, 'regularRemaining')}\nreturn { isTemporaryExpense, sumTodayExpenses, cycleSpendTotals, regularRemaining };`
+)();
+const { isTemporaryExpense, sumTodayExpenses, cycleSpendTotals, regularRemaining } = spendApi;
 
 test('today total counts local-date expenses and skips income', () => {
   const today = '2026-12-07';
@@ -56,6 +62,37 @@ test('negative expense amounts reduce the total, matching the cycle sum', () => 
     { date: '2026-12-07', amount: -40, type: 'expense' }
   ], '2026-12-07');
   assert.deepEqual(stats, { total: 60, count: 2 });
+});
+
+test('temporary expenses stay out of today and out of the daily pool', () => {
+  const today = '2026-12-16';
+  const records = [
+    { date: today, amount: 1200, type: 'expense' },
+    { date: today, amount: 33139, type: 'expense', oneOff: true },
+    { date: today, amount: 80, type: 'expense', tags: ['临时支出'] },
+    { date: today, amount: 45, type: 'expense', oneOff: false, tags: ['临时支出'] },
+    { date: today, amount: 10, type: 'expense' }
+  ];
+  const stats = sumTodayExpenses(records, today);
+  assert.equal(stats.count, 3);
+  assert.equal(stats.total, 1200 + 45 + 10);
+  assert.equal(isTemporaryExpense(records[1]), true);
+  assert.equal(isTemporaryExpense(records[2]), true);
+  assert.equal(isTemporaryExpense(records[3]), false);
+  assert.equal(isTemporaryExpense({ date: today, amount: 9, type: 'expense' }), false);
+
+  const totals = cycleSpendTotals(records, '2026-12-16', '2027-01-15');
+  assert.equal(totals.variableSpent, 1200 + 45 + 10);
+  assert.equal(totals.oneOffSpent, 33139 + 80);
+  assert.equal(totals.catTotals.other, 1200 + 45 + 10);
+
+  const budget = 100000;
+  const fixed = 8800;
+  const monthRemaining = budget - fixed - totals.variableSpent - totals.oneOffSpent;
+  const dailyPool = regularRemaining(budget, fixed, totals.variableSpent);
+  assert.equal(monthRemaining, budget - fixed - (1200 + 45 + 10) - (33139 + 80));
+  assert.equal(dailyPool - monthRemaining, 33139 + 80);
+  assert.equal(Math.floor(dailyPool / 31), Math.floor((budget - fixed - totals.variableSpent) / 31));
 });
 
 test('empty input does not throw', () => {
