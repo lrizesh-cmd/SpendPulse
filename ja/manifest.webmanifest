@@ -1,0 +1,12 @@
+{
+  "id": "spendpulse-ja",
+  "name": "SpendPulse 家計簿",
+  "short_name": "家計簿",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "description": "毎日の支出と、16日から翌月15日までの予算。"
+}

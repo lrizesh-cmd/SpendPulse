@@ -18,18 +18,23 @@
  *   无 id 的表格行在回写时仍写空 id，避免给已有单元格填上新值。
  */
 (function (root, factory) {
-  var api = factory();
+  var api = factory(root);
   if (typeof module === 'object' && module.exports) {
     module.exports = api;
   }
   if (root) {
     root.SpendPulseSync = api;
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
   var CANONICAL_KEYS = ['id', 'date', 'amount', 'type', 'category', 'note', 'tags'];
-  var ONE_OFF_TAG = '临时支出';
+  // 中文版不设置这个全局变量，标记仍是「临时支出」。
+  // 日文版在加载本脚本之前设置 SPENDPULSE_ONE_OFF_TAG。
+  var configuredTag = root && typeof root.SPENDPULSE_ONE_OFF_TAG === 'string'
+    ? root.SPENDPULSE_ONE_OFF_TAG.trim()
+    : '';
+  var ONE_OFF_TAG = configuredTag || '临时支出';
   var idSeq = 0;
 
   function defaultCreateId() {
