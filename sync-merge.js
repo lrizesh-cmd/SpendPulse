@@ -6,7 +6,8 @@
  * 规则：
  * - 以 id 对齐。同一 id 的日期、金额、分类、备注、普通标签不同时，以表格为准。
  * - 手机上刚改过、还没写回的记录带 phoneDirty：这次以手机为准，写回成功后再交给表格。
- * - 临时支出不是新列。标记写在原有 tags 里的「临时支出」。
+ * - 临时支出不是新列。写回时标记只放在 tags 里的「临时支出」。
+ *   读到「臨時出費」也当作临时支出，下次写回改成「临时支出」。
  *   手机正在改、还没写回时（phoneDirty）以手机上的标记为准。
  *   写回之后以表格为准：表格里加上或删掉这个标签，下次打开会跟着变。
  *   没有标记、也没有 oneOff 的旧记录跟以前完全一样。
@@ -30,6 +31,7 @@
 
   var CANONICAL_KEYS = ['id', 'date', 'amount', 'type', 'category', 'note', 'tags'];
   var ONE_OFF_TAG = '临时支出';
+  var ONE_OFF_TAG_ALIAS = '臨時出費';
   var idSeq = 0;
 
   function defaultCreateId() {
@@ -62,17 +64,29 @@
     return [];
   }
 
+  function isOneOffMarker(tag) {
+    return tag === ONE_OFF_TAG || tag === ONE_OFF_TAG_ALIAS;
+  }
+
   function stripOneOffTag(tags) {
     var kept = [];
     (tags || []).forEach(function (tag) {
-      if (tag !== ONE_OFF_TAG) kept.push(tag);
+      if (!isOneOffMarker(tag)) kept.push(tag);
     });
     return kept;
   }
 
   function hasOneOffTag(tags) {
     for (var i = 0; i < (tags || []).length; i++) {
-      if (tags[i] === ONE_OFF_TAG) return true;
+      if (isOneOffMarker(tags[i])) return true;
+    }
+    return false;
+  }
+
+  function hasAliasOneOffTag(raw) {
+    var tags = coerceTags(raw && raw.tags);
+    for (var i = 0; i < tags.length; i++) {
+      if (tags[i] === ONE_OFF_TAG_ALIAS) return true;
     }
     return false;
   }
@@ -356,8 +370,10 @@
     var sheetById = new Map();
     var blanks = [];
     var tombstoneStillOnSheet = false;
+    var aliasStillOnSheet = false;
 
     (sheetRecords || []).forEach(function (raw) {
+      if (hasAliasOneOffTag(raw)) aliasStillOnSheet = true;
       if (isIncome(raw)) return;
       var norm = normalizeRecord(raw);
       if (!norm) return;
@@ -402,6 +418,7 @@
       }
       if (!matched) return true;
     }
+    if (aliasStillOnSheet) return true;
     return false;
   }
 
