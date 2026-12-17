@@ -58,6 +58,7 @@ test('the Japanese app uses its own storage, sheet tabs, and one-off tag', () =>
   assert.match(jaHtml, /const SHEET_CONFIG\s+= 'SpendPulse_Config'/);
   assert.match(jaHtml, /const ONE_OFF_TAG = '临时支出'/);
   assert.match(jaHtml, /src="\.\.\/sync-merge\.js\?v=3"/);
+  assert.doesNotMatch(jaHtml, /中国語/);
   assert.doesNotMatch(jaHtml, /lifeos_finance_/);
   assert.doesNotMatch(jaHtml, /SpendPulse_JA_/);
   assert.doesNotMatch(jaHtml, /SPENDPULSE_ONE_OFF_TAG/);
