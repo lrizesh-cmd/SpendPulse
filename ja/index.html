@@ -741,10 +741,9 @@
 
     // 配套 Google Apps Script (Code.gs) 完整后端脚本
     const GAS_SCRIPT_TEMPLATE = `/**
- * SpendPulse 日本語版 - Google スプレッドシート同期 (Code.gs)
+ * SpendPulse - Google スプレッドシート同期 (Code.gs)
  * デプロイ: デプロイ → 新しいデプロイ → ウェブアプリ
  * 実行するユーザー: 自分 / アクセスできるユーザー: 全員
- * タブ名は中国語版と同じ。すでにデプロイ済みの URL を貼るだけで使える。
  */
 const SHEET_RECORDS = 'SpendPulse_Records';
 const SHEET_CONFIG  = 'SpendPulse_Config';
@@ -944,7 +943,7 @@ function createJsonOutput(obj) {
     }
 
     /**
-     * 画面では臨時出費。表へ書く値は中国語版と同じ「临时支出」。
+     * 画面では臨時出費。表の tags には「临时支出」と書く。
      * 「臨時出費」が tags に残っていても臨時出費として読む。
      */
     const ONE_OFF_TAG = '临时支出';
