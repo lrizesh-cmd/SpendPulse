@@ -4,13 +4,18 @@
  * 纯函数，不碰网络和 localStorage，方便在手机页面和 Node 测试里共用。
  *
  * 规则：
- * - 以 id 对齐。同一 id 内容不同时，以表格为准（应用不能改已有流水，
- *   已有行发生变化只可能是表格里直接改的）。
+ * - 以 id 对齐。同一 id 的日期、金额、分类、备注、普通标签不同时，以表格为准。
+ * - 手机上刚改过、还没写回的记录带 phoneDirty：这次以手机为准，写回成功后再交给表格。
+ * - 临时支出不是新列。标记写在原有 tags 里的「临时支出」。
+ *   手机正在改、还没写回时（phoneDirty）以手机上的标记为准。
+ *   写回之后以表格为准：表格里加上或删掉这个标签，下次打开会跟着变。
+ *   没有标记、也没有 oneOff 的旧记录跟以前完全一样。
  * - deletedIds 里的 id 视为手机上已删除：从结果中去掉，也不会被表格重新加回来。
  * - 只在手机上的记录保留。只在表格上的记录并入。
  * - 没有 id 的表格行按内容指纹分配稳定的本地 id，避免每次打开都复制一条。
- * - 推送载荷只含原来的 7 列，不新增字段。无 id 的表格行在回写时仍写空 id，
- *   避免给已有单元格填上新值。
+ *   普通行的指纹和加临时支出之前一样，已保存的 id 对照不会失效。
+ * - 推送载荷只含原来的 7 列，不新增字段。临时支出只多一个 tags 值。
+ *   无 id 的表格行在回写时仍写空 id，避免给已有单元格填上新值。
  */
 (function (root, factory) {
   var api = factory();
@@ -24,6 +29,7 @@
   'use strict';
 
   var CANONICAL_KEYS = ['id', 'date', 'amount', 'type', 'category', 'note', 'tags'];
+  var ONE_OFF_TAG = '临时支出';
   var idSeq = 0;
 
   function defaultCreateId() {
@@ -56,6 +62,32 @@
     return [];
   }
 
+  function stripOneOffTag(tags) {
+    var kept = [];
+    (tags || []).forEach(function (tag) {
+      if (tag !== ONE_OFF_TAG) kept.push(tag);
+    });
+    return kept;
+  }
+
+  function hasOneOffTag(tags) {
+    for (var i = 0; i < (tags || []).length; i++) {
+      if (tags[i] === ONE_OFF_TAG) return true;
+    }
+    return false;
+  }
+
+  /**
+   * oneOff true/false 是手机上的明确选择。
+   * 缺字段的旧记录再看 tags 里有没有「临时支出」。
+   */
+  function isOneOff(raw) {
+    if (!raw || typeof raw !== 'object') return false;
+    if (raw.oneOff === true) return true;
+    if (raw.oneOff === false) return false;
+    return hasOneOffTag(coerceTags(raw.tags));
+  }
+
   function normalizeRecord(raw) {
     if (!raw || typeof raw !== 'object') return null;
     var id = raw.id == null ? '' : String(raw.id).trim();
@@ -71,7 +103,8 @@
       ? 'other'
       : String(raw.category);
     var note = raw.note == null ? '' : String(raw.note);
-    var tags = coerceTags(raw.tags);
+    var tags = stripOneOffTag(coerceTags(raw.tags));
+    var oneOff = isOneOff(raw);
     if (!id && !date) return null;
     return {
       id: id,
@@ -80,7 +113,8 @@
       type: type,
       category: category,
       note: note,
-      tags: tags
+      tags: tags,
+      oneOff: oneOff
     };
   }
 
@@ -88,7 +122,7 @@
     return !!(raw && String(raw.type) === 'income');
   }
 
-  function contentSignature(rec) {
+  function baseSignature(rec) {
     return JSON.stringify([
       rec.date,
       rec.amount,
@@ -99,17 +133,33 @@
     ]);
   }
 
+  /**
+   * 空 id 行的指纹。普通行与旧版本完全相同，避免已保存的 id 对照失效。
+   * 临时支出只在末尾多一段，不改普通行的键。
+   */
+  function rowFingerprint(rec) {
+    var base = baseSignature(rec);
+    return rec.oneOff === true ? base + '|oneOff' : base;
+  }
+
   function recordsEqual(a, b) {
     var left = normalizeRecord(a);
     var right = normalizeRecord(b);
     if (!left || !right) return false;
-    return contentSignature(left) === contentSignature(right);
+    return baseSignature(left) === baseSignature(right) && left.oneOff === right.oneOff;
+  }
+
+  function sameBaseContent(a, b) {
+    var left = normalizeRecord(a);
+    var right = normalizeRecord(b);
+    if (!left || !right) return false;
+    return baseSignature(left) === baseSignature(right);
   }
 
   function canonicalRecord(rec) {
     var norm = normalizeRecord(rec);
     if (!norm) return null;
-    return {
+    var out = {
       id: norm.id,
       date: norm.date,
       amount: norm.amount,
@@ -118,10 +168,25 @@
       note: norm.note,
       tags: norm.tags.slice()
     };
+    if (norm.oneOff) out.oneOff = true;
+    return out;
+  }
+
+  function withResolvedOneOff(rec, oneOff) {
+    var copy = Object.assign({}, rec);
+    if (Array.isArray(copy.tags)) copy.tags = stripOneOffTag(copy.tags);
+    if (oneOff) copy.oneOff = true;
+    else delete copy.oneOff;
+    return copy;
+  }
+
+  function resolveOneOff(localRaw, sheetNorm) {
+    if (localRaw && localRaw.phoneDirty === true) return isOneOff(localRaw);
+    return !!(sheetNorm && sheetNorm.oneOff);
   }
 
   function blankRowKey(rec, occurrence) {
-    var base = contentSignature(rec);
+    var base = rowFingerprint(rec);
     return occurrence === 1 ? base : base + '#' + occurrence;
   }
 
@@ -155,6 +220,7 @@
       if (left === right) continue;
       if (!left || !right) return false;
       if (String(left.id == null ? '' : left.id) !== String(right.id == null ? '' : right.id)) return false;
+      if ((left.phoneDirty === true) !== (right.phoneDirty === true)) return false;
       if (isIncome(left) || isIncome(right)) {
         if (isIncome(left) !== isIncome(right)) return false;
         continue;
@@ -209,7 +275,7 @@
       if (!norm) return;
       var id = norm.id;
       if (!id) {
-        var signature = contentSignature(norm);
+        var signature = rowFingerprint(norm);
         var occurrence = (blankOccurrence[signature] || 0) + 1;
         blankOccurrence[signature] = occurrence;
         var aliasKey = blankRowKey(norm, occurrence);
@@ -240,8 +306,28 @@
       if (indexById.has(id)) {
         var idx = indexById.get(id);
         var current = result[idx];
-        if (!recordsEqual(current, norm)) {
-          result[idx] = norm;
+        if (current && current.phoneDirty === true) {
+          if (sameBaseContent(current, norm) && isOneOff(current) === (norm.oneOff === true)) {
+            var synced = withResolvedOneOff(current, norm.oneOff === true);
+            delete synced.phoneDirty;
+            result[idx] = synced;
+          } else if (hasOneOffTag(coerceTags(current.tags))) {
+            var cleaned = withResolvedOneOff(current, isOneOff(current));
+            cleaned.phoneDirty = true;
+            result[idx] = cleaned;
+          }
+          return;
+        }
+        var baseSame = sameBaseContent(current, norm);
+        var resolved = resolveOneOff(current, norm);
+        if (!baseSame) {
+          var adopted = canonicalRecord(norm);
+          if (resolved) adopted.oneOff = true;
+          else delete adopted.oneOff;
+          result[idx] = adopted;
+          stats.updated += 1;
+        } else if (isOneOff(current) !== resolved || hasOneOffTag(coerceTags(current.tags))) {
+          result[idx] = withResolvedOneOff(current, resolved);
           stats.updated += 1;
         }
         return;
@@ -260,9 +346,10 @@
   }
 
   /**
-   * 表格是否还缺本地记录，或仍留着手机已删除的 id。
-   * 同一 id 的内容差异不需要回写：合并时已经采用了表格版本。
-   * 没有 id 的表格行如果内容已经在本地，也不算需要回写。
+   * 表格是否还缺本地记录、仍留着手机已删除的 id，
+   * 或合并后的临时支出标记 / 手机未写回的修改还没反映到表格。
+   * 普通字段在合并时已经采用表格版本，不会因为这种差异回写。
+   * 没有 id 的表格行如果内容已经在本地，也不算缺行；标记不同仍要回写 tags。
    */
   function sheetNeedsUpdate(records, sheetRecords, deletedIds) {
     var tombstones = toIdSet(deletedIds);
@@ -298,13 +385,18 @@
 
     for (var i = 0; i < expenses.length; i++) {
       var local = expenses[i];
-      if (sheetById.has(local.id)) continue;
+      if (sheetById.has(local.id)) {
+        var remote = sheetById.get(local.id);
+        if (!sameBaseContent(local, remote) || local.oneOff !== remote.oneOff) return true;
+        continue;
+      }
       var matched = false;
       for (var j = 0; j < blanks.length; j++) {
         if (matchedBlank.has(j)) continue;
-        if (recordsEqual(blanks[j], local)) {
+        if (sameBaseContent(blanks[j], local)) {
           matchedBlank.add(j);
           matched = true;
+          if (blanks[j].oneOff !== local.oneOff) return true;
           break;
         }
       }
@@ -357,6 +449,7 @@
 
   /**
    * 生成 sync_all 的 records。只输出表格原有的 7 个字段。
+   * 临时支出写成 tags 里的「临时支出」，不增加列。
    * 由空 id 行生成的本地 id 若仍对得上一条空 id 表格行，回写时把 id 留空。
    */
   function buildSheetPayload(records, sheetRecords, idAliases) {
@@ -380,7 +473,7 @@
       if (aliasIds.has(norm.id)) {
         for (var i = 0; i < blanks.length; i++) {
           if (usedBlank.has(i)) continue;
-          if (recordsEqual(blanks[i], norm)) {
+          if (sameBaseContent(blanks[i], norm)) {
             usedBlank.add(i);
             norm = canonicalRecord(Object.assign({}, norm, { id: '' }));
             break;
@@ -389,6 +482,11 @@
       }
       var row = {};
       CANONICAL_KEYS.forEach(function (key) { row[key] = norm[key]; });
+      if (norm.oneOff) {
+        var tags = Array.isArray(row.tags) ? row.tags.slice() : [];
+        if (tags.indexOf(ONE_OFF_TAG) === -1) tags.push(ONE_OFF_TAG);
+        row.tags = tags;
+      }
       payload.push(row);
     });
     return payload;
@@ -413,7 +511,7 @@
     function takeMatching(sheetRow) {
       for (var n = 0; n < payload.length; n++) {
         if (used.has(n)) continue;
-        if (recordsEqual(payload[n], sheetRow)) {
+        if (sameBaseContent(payload[n], sheetRow)) {
           used.add(n);
           return true;
         }
@@ -456,6 +554,7 @@
 
   return {
     normalizeRecord: normalizeRecord,
+    isOneOff: isOneOff,
     recordsEqual: recordsEqual,
     sameRecordList: sameRecordList,
     mergeRecords: mergeRecords,
