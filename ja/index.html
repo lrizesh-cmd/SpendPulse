@@ -550,7 +550,13 @@
         </div>
 
         <p class="text-[11px] text-slate-500 leading-relaxed">
-          同期先は空です。この端末の記録と設定は、ほかの SpendPulse（別の言語のページを含む）とは共有しません。自分の表につなぐときだけ、次をやってください。新しい Google スプレッドシートを作る（既存の SpendPulse の表は使わない）。拡張機能 → Apps Script を開き、下のコードを貼って保存する。デプロイ → 新しいデプロイ → ウェブアプリ。実行するユーザーは自分、アクセスできるユーザーは全員。表示された URL を上に貼って「保存」を押す。タブ名は SpendPulse_JA_Records と SpendPulse_JA_Config です。臨時出費は tags 列の「臨時出費」で、列は増やしません。アプリを開くと id で表と突き合わせます。オフラインや読み取り失敗のときは、この端末のデータを変えず、アップロードもしません。「表から復元」だけは、表の内容でこの端末を上書きします。
+          同期用の URL は最初は空です。この端末に保存した記録や設定は、中国語版とは別の場所に入るので、同じ iPhone に両方入れても上書きしません。表は共有します。中国語版で使っている Apps Script の URL を上に貼って「保存」すれば、同じ SpendPulse_Records と SpendPulse_Config を読み書きします。表もスクリプトも変えなくて大丈夫です。
+        </p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">
+          画面の「臨時出費」は、表の tags では中国語版と同じ「临时支出」です。「臨時出費」と書いてあっても読み、次に書き込むときは「临时支出」に揃えます。分類も表では food などの同じ値で、画面だけ日本語にします。アプリを開くと id で突き合わせるので、片方で足した行をもう片方の同期で消しません。オフラインのときはこの端末のデータを変えず、アップロードもしません。「表から復元」だけは、表の内容でこの端末を上書きします。
+        </p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">
+          URL がまだ無いときだけ、下のコードを新しい表にデプロイできます。中身は中国語版と同じで、タブ名も SpendPulse_Records と SpendPulse_Config です。
         </p>
 
         <!-- 复制 Apps Script 后端代码与折叠预览 -->
@@ -649,7 +655,6 @@
   <!-- 底部轻量 Toast / 5秒元に戻す提示容器 -->
   <div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-sm pointer-events-none flex flex-col gap-2 items-center"></div>
 
-  <script>window.SPENDPULSE_ONE_OFF_TAG = '臨時出費';</script>
   <script src="../sync-merge.js?v=3"></script>
   <script>
     /**
@@ -749,10 +754,10 @@
  * SpendPulse 日本語版 - Google スプレッドシート同期 (Code.gs)
  * デプロイ: デプロイ → 新しいデプロイ → ウェブアプリ
  * 実行するユーザー: 自分 / アクセスできるユーザー: 全員
- * タブ名は別言語版と重ならない。同じスプレッドシートに置いても上書きしない。
+ * タブ名は中国語版と同じ。すでにデプロイ済みの URL を貼るだけで使える。
  */
-const SHEET_RECORDS = 'SpendPulse_JA_Records';
-const SHEET_CONFIG  = 'SpendPulse_JA_Config';
+const SHEET_RECORDS = 'SpendPulse_Records';
+const SHEET_CONFIG  = 'SpendPulse_Config';
 
 function doPost(e) {
   try {
@@ -762,7 +767,7 @@ function doPost(e) {
     if (payload.action === 'sync_all') {
       const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-      // 1. 明細を SpendPulse_JA_Records に書く
+      // 1. 明細を SpendPulse_Records に書く
       let recSheet = ss.getSheetByName(SHEET_RECORDS);
       if (!recSheet) recSheet = ss.insertSheet(SHEET_RECORDS);
       recSheet.clearContents();
@@ -789,7 +794,7 @@ function doPost(e) {
         recSheet.getRange(2, 2, rows.length - 1, 1).setNumberFormat('@');
       }
 
-      // 2. 設定を SpendPulse_JA_Config に書く
+      // 2. 設定を SpendPulse_Config に書く
       let cfgSheet = ss.getSheetByName(SHEET_CONFIG);
       if (!cfgSheet) cfgSheet = ss.insertSheet(SHEET_CONFIG);
       cfgSheet.clearContents();
@@ -949,17 +954,22 @@ function createJsonOutput(obj) {
     }
 
     /**
-     * 臨時出費。与 sync-merge.js 的 tags 标记「臨時出費」同一条规则：
-     * oneOff === false 表示手机上明确关掉；没有该字段的旧记录只在 tags 里有标记时才算。
+     * 画面では臨時出費。表へ書く値は中国語版と同じ「临时支出」。
+     * 「臨時出費」が tags に残っていても臨時出費として読む。
      */
-    const ONE_OFF_TAG = '臨時出費';
+    const ONE_OFF_TAG = '临时支出';
+    const ONE_OFF_TAG_ALIAS = '臨時出費';
+
+    function isOneOffTag(tag) {
+      return tag === '临时支出' || tag === '臨時出費';
+    }
 
     function isTemporaryExpense(rec) {
       if (!rec || typeof rec !== 'object') return false;
       if (rec.oneOff === true) return true;
       if (rec.oneOff === false) return false;
       const tags = Array.isArray(rec.tags) ? rec.tags : [];
-      return tags.indexOf('臨時出費') !== -1;
+      return tags.some(isOneOffTag);
     }
 
     /**
@@ -2129,7 +2139,7 @@ function createJsonOutput(obj) {
     }
 
     function stripOneOffTag(tags) {
-      return (Array.isArray(tags) ? tags : []).filter(tag => tag !== ONE_OFF_TAG);
+      return (Array.isArray(tags) ? tags : []).filter(tag => !isOneOffTag(tag));
     }
 
     function pulseSubmitButton() {
@@ -2420,9 +2430,9 @@ function createJsonOutput(obj) {
                 type: 'expense',
                 category: CATEGORY_MAP[item.category] ? item.category : 'other',
                 note: String(item.note || ''),
-                tags: rawTags.filter(tag => tag !== ONE_OFF_TAG)
+                tags: rawTags.filter(tag => !isOneOffTag(tag))
               };
-              if (item.oneOff === true || rawTags.indexOf(ONE_OFF_TAG) !== -1) imported.oneOff = true;
+              if (item.oneOff === true || rawTags.some(isOneOffTag)) imported.oneOff = true;
               else if (item.oneOff === false) imported.oneOff = false;
               if (item.phoneDirty === true) imported.phoneDirty = true;
               state.records.push(imported);
