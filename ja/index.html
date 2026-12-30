@@ -240,7 +240,7 @@
             style="width: 0%;"
             title="日常の支出の割合"
           ></div>
-          <!-- 臨時出費段：占预算、但不摊进日均 -->
+          <!-- 臨時出費段：予算を使い、一日あたりにも反映する -->
           <div
             id="oneOffProgressBar"
             class="h-full bg-violet-400/90 transition-all duration-300 ease-out"
@@ -312,7 +312,7 @@
             <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
             臨時出費
           </button>
-          <p id="oneOffHint" class="hidden text-[11px] leading-snug text-violet-200/80 text-right">今期の支出に含む。今日と一日あたりには含まない</p>
+          <p id="oneOffHint" class="hidden text-[11px] leading-snug text-violet-200/80 text-right">今期の支出と一日あたりに含む。今日には含まない</p>
         </div>
 
         <!-- 日期 + 备注 + 記録する按钮 紧凑行 -->
@@ -1005,9 +1005,9 @@ function createJsonOutput(obj) {
       return { variableSpent, oneOffSpent, catTotals };
     }
 
-    /** 一日あたり使える額的底数：预算减去固定費和日常の支出、不含臨時出費。 */
-    function regularRemaining(budget, fixedTotal, variableSpent) {
-      return (Number(budget) || 0) - (Number(fixedTotal) || 0) - (Number(variableSpent) || 0);
+    /** 一日あたり使える額の元：予算から固定費・日常の支出・臨時出費を引く。今期の残りと同じ。 */
+    function regularRemaining(budget, fixedTotal, variableSpent, oneOffSpent) {
+      return (Number(budget) || 0) - (Number(fixedTotal) || 0) - (Number(variableSpent) || 0) - (Number(oneOffSpent) || 0);
     }
 
     /** 上次渲染仪表盘时使用的本地日期、用来发现跨日 */
@@ -1682,7 +1682,7 @@ function createJsonOutput(obj) {
       document.getElementById('backToCurrentBtn').classList.toggle('hidden', isCurrent);
 
       // 1. 本期日常の支出和臨時出費分开。
-      // 臨時出費计入今期の支出、今期の残り、不进日常分类、也不摊进一日あたり使える額。
+      // 臨時出費计入今期の支出、今期の残り、一日あたり使える額。日常分类には入れない。
       // 固定費开支仍是设置里的预扣项、臨時出費不会写进 fixedExpenses。
       const totals = cycleSpendTotals(state.records, bounds.startStr, bounds.endStr);
       const variableSpent = totals.variableSpent;
@@ -1698,10 +1698,8 @@ function createJsonOutput(obj) {
       const totalBudget = Number(state.config.budget) || 0;
       const totalSpent = fixedTotal + variableSpent + oneOffSpent;
       const remaining = totalBudget - totalSpent;
-      const dailyPool = regularRemaining(totalBudget, fixedTotal, variableSpent);
+      const dailyPool = regularRemaining(totalBudget, fixedTotal, variableSpent, oneOffSpent);
       const usageRatio = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : (totalSpent > 0 ? 100 : 0);
-      const regularSpent = fixedTotal + variableSpent;
-      const regularRatio = totalBudget > 0 ? (regularSpent / totalBudget) * 100 : (regularSpent > 0 ? 100 : 0);
 
       // 3. 剩余天数与一日あたり使える額计算
       const today = new Date();
@@ -1801,7 +1799,7 @@ function createJsonOutput(obj) {
         if (dailyPool < 0) {
           dailyBadgeEl.textContent = `超過 ¥${formatMoney(Math.abs(dailyPool))}`;
           dailyBadgeEl.className = 'font-mono text-xs sm:text-sm font-bold text-[#ff3b5c] bg-[#ff3b5c]/15 border border-[#ff3b5c]/40 px-2.5 py-1 rounded-lg';
-        } else if (regularRatio >= 80) {
+        } else if (usageRatio >= 80) {
           dailyBadgeEl.textContent = `一日あたり使える額 ¥${formatMoney(dailyAvailable)}`;
           dailyBadgeEl.className = 'font-mono text-xs sm:text-sm font-bold text-[#ffb800] bg-[#ffb800]/15 border border-[#ffb800]/40 px-2.5 py-1 rounded-lg';
         } else {
