@@ -33,6 +33,9 @@ test('the Chinese app keeps its original storage keys and does not opt into the 
   assert.match(rootHtml, /SHEET_ID_ALIASES:\s*'lifeos_finance_sheet_id_aliases'/);
   assert.match(rootHtml, /今日已消费/);
   assert.match(rootHtml, /临时支出/);
+  assert.match(rootHtml, /计入本期支出，不计入今日和日均/);
+  assert.match(rootHtml, /function regularRemaining\(budget, fixedTotal, variableSpent\) \{/);
+  assert.match(rootHtml, /const dailyPool = regularRemaining\(totalBudget, fixedTotal, variableSpent\);/);
   assert.match(rootHtml, /lang="zh-CN"/);
   assert.match(rootHtml, /src="sync-merge\.js\?v=3"/);
   assert.doesNotMatch(rootHtml, /spendpulse_ja_/);
@@ -49,6 +52,8 @@ test('the Japanese app uses its own storage, sheet tabs, and one-off tag', () =>
   assert.match(jaHtml, /今期の支出/);
   assert.match(jaHtml, /一日あたり使える額/);
   assert.match(jaHtml, /臨時出費/);
+  assert.match(jaHtml, /今期の支出と一日あたりに含む。今日には含まない/);
+  assert.doesNotMatch(jaHtml, /今日と一日あたりには含まない/);
   assert.match(jaHtml, /食費/);
   assert.match(jaHtml, /RECORDS:\s*'spendpulse_ja_records'/);
   assert.match(jaHtml, /CONFIG:\s*'spendpulse_ja_config'/);
